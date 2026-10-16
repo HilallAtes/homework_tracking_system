@@ -1,10 +1,12 @@
+Closes #
+
 ## Ne yapıldı?
 <!-- Kısa açıklama -->
 
 ## Katman
-- [ ] Frontend (Üye 1)
-- [ ] Backend (Üye 2)
-- [ ] Entegrasyon / Sunucu (Üye 3)
+- [ ] Frontend (Orkan)
+- [ ] Backend (İsmail)
+- [ ] Entegrasyon / Sunucu (Hilal)
 
 ## Kontrol listesi
 - [ ] `docs/api.md` sözleşmesine uygun (değiştiyse gruba haber verildi)

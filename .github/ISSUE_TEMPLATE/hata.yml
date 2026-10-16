@@ -1,0 +1,15 @@
+name: Hata
+description: Bir hata bildir
+labels: [bug]
+body:
+  - type: textarea
+    id: adimlar
+    attributes:
+      label: Nasıl tekrarlanır?
+      value: "1. \n2. \n3. "
+    validations: { required: true }
+  - type: input
+    id: beklenen
+    attributes:
+      label: Beklenen / gerçekleşen
+    validations: { required: true }

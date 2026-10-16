@@ -1,0 +1,20 @@
+name: Görev
+description: Yeni bir görev ekle
+body:
+  - type: dropdown
+    id: katman
+    attributes:
+      label: Katman
+      options: [frontend, backend, entegrasyon, ortak]
+    validations: { required: true }
+  - type: textarea
+    id: yapilacaklar
+    attributes:
+      label: Yapılacaklar
+      value: "- [ ] "
+    validations: { required: true }
+  - type: input
+    id: kabul
+    attributes:
+      label: Kabul kriteri
+    validations: { required: true }
