@@ -27,6 +27,12 @@ services:
       - "${API_PORT:-3000}:3000"
     volumes:
       - filestore:/app/storage
+    # API migration + seed bitip /health cevap verene kadar "healthy" sayılmaz
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 5s
+      start_period: 10s
+      retries: 12
     depends_on:
       db:
         condition: service_healthy
