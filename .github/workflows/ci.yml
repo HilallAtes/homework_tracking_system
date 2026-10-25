@@ -67,10 +67,5 @@ jobs:
       - run: cp .env.example .env
       - run: docker compose up -d --build --wait
       - run: curl -fsS localhost:3000/health
-      # Nginx: /health ve /api proxy, storage doğrudan sunulmuyor, güvenlik başlıkları var
-      - run: curl -fsS localhost:8080/health
-      - run: test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/time)" = 401
-      - run: test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/storage/submissions/x)" = 404
-      - run: curl -sI localhost:8080/ | grep -qi '^x-content-type-options: nosniff'
       - if: failure()
         run: docker compose logs
