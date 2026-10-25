@@ -8,6 +8,646 @@ Ortak hata biçimi:
 { "error": { "code": "FILE_TOO_LARGE", "message": "..." } }
 ```
 
+> Bu sözleşme üç kişinin onayıyla kesinleşir; bundan sonraki değişiklikler gruba haber verilerek, PR ile yapılır.
+
+## İçindekiler
+
+- [Genel kurallar](#genel-kurallar)
+- [Hata kodları](#hata-kodları)
+- [Kimlik doğrulama](#kimlik-doğrulama)
+- [Sunucu saati](#sunucu-saati)
+- [Admin — kullanıcılar](#admin--kullanıcılar)
+- [Dersler](#dersler)
+- [Ödevler](#ödevler)
+- [Ek süre](#ek-süre)
+- [Teslimler](#teslimler)
+- [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
+- [Raporlar](#raporlar)
+- [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
+- [Dosya yükleme hata kodları (#13)](#dosya-yükleme-hata-kodları-13)
+- [Katmanlar arası fonksiyonlar](#katmanlar-arası-fonksiyonlar)
+
+## Genel kurallar
+
+- Tüm uçlar `/api` altındadır (sağlık kontrolü hariç: `GET /health`). İstek ve yanıt gövdeleri JSON'dur; dosya yükleme uçları `multipart/form-data` kullanır.
+- **Kimlik:** Giriş gerektiren her istekte `Authorization: Bearer <token>` başlığı gönderilir. Token yoksa, geçersizse ya da süresi dolmuşsa `401 UNAUTHORIZED` döner; arayüz bu durumda oturumu kapatıp girişe yönlendirir.
+- **Alan adları:** JSON'da `camelCase` kullanılır (`dueAt`, `isLate`, `maxFileSizeBytes`). Veritabanındaki `snake_case` kolonlar API katmanında çevrilir.
+- **Zaman:** Tüm tarih alanları UTC ve ISO 8601 biçimindedir (`"2026-11-02T20:59:00.000Z"`). Yerel saate çeviri yalnızca arayüzde yapılır. Deadline kararı her zaman sunucu saatiyle verilir; istemciden gelen zaman bilgisi kullanılmaz.
+- **Kimlikler:** Tüm `id` alanları tam sayıdır. Yoldaki `:id` sayı değilse `400 VALIDATION_ERROR` döner.
+- **Yetki:** Her uç rolü ve kaynak sahipliğini kendisi kontrol eder. Rol uymuyorsa ya da kaynak başka bir derse/öğrenciye aitse `403 FORBIDDEN`, kaynak hiç yoksa `404 NOT_FOUND` döner. Öğrenci yayında olmayan ödevi göremez; ona `404` döner.
+- **Şifreler:** `password` / `passwordHash` hiçbir yanıtta yer almaz.
+- **Başarılı yanıtlar:** Oluşturma `201`, silme `204` (gövdesiz), diğerleri `200` döner.
+- **Sayfalama** (yalnızca belirtilen uçlarda): `?page=1&pageSize=20` (en fazla 100). Yanıt:
+
+  ```json
+  { "items": [], "page": 1, "pageSize": 20, "total": 0 }
+  ```
+
+### Ortak nesneler
+
+Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
+
+**User**
+
+```json
+{
+  "id": 7,
+  "email": "ali.yilmaz@ogr.edu.tr",
+  "fullName": "Ali Yılmaz",
+  "role": "student",
+  "isActive": true,
+  "createdAt": "2026-10-20T09:00:00.000Z"
+}
+```
+
+`role` ∈ `admin`, `instructor`, `student`. E-posta her zaman küçük harfle saklanır ve döner.
+
+**Course**
+
+```json
+{
+  "id": 3,
+  "code": "CEN317",
+  "name": "Yazılım Mühendisliği",
+  "term": "2026 Güz",
+  "instructor": { "id": 2, "fullName": "Dr. Ayşe Demir" },
+  "joinCode": "K7M2QX9A",
+  "studentCount": 42,
+  "createdAt": "2026-10-20T09:00:00.000Z"
+}
+```
+
+`joinCode` yalnızca dersin eğitmenine ve admine döner; öğrenciye dönen nesnede bu alan yoktur.
+
+**Assignment**
+
+```json
+{
+  "id": 12,
+  "courseId": 3,
+  "title": "Ödev 1 — Gereksinim Analizi",
+  "description": "SRS belgesini hazırlayın.",
+  "dueAt": "2026-11-02T20:59:00.000Z",
+  "weight": 20,
+  "maxPoints": 100,
+  "allowedExtensions": ["pdf", "docx"],
+  "maxFileSizeBytes": 10485760,
+  "latePolicy": "penalty",
+  "lateWindowHours": 24,
+  "latePenaltyPercent": 10,
+  "missingCountsAsZero": true,
+  "isPublished": true,
+  "publishedAt": "2026-10-25T08:00:00.000Z",
+  "createdAt": "2026-10-24T15:00:00.000Z",
+  "updatedAt": "2026-10-25T08:00:00.000Z"
+}
+```
+
+| Alan | Kural |
+|---|---|
+| `title` | Boş olamaz, en fazla 200 karakter |
+| `description` | İsteğe bağlı, varsayılan `""` |
+| `dueAt` | Oluştururken ve değiştirirken gelecekte olmalı |
+| `weight` | `> 0`. Ortalama ağırlıkların toplamına bölündüğü için toplamın 100 olması zorunlu değildir |
+| `maxPoints` | `> 0`, varsayılan `100` |
+| `allowedExtensions` | En az bir uzantı; noktasız ve küçük harf (`"pdf"`) |
+| `maxFileSizeBytes` | `> 0`, en fazla 50 MB (`52428800`, Nginx gövde limiti) |
+| `latePolicy` | `closed` (süre geçince teslim kapanır) veya `penalty` (pencere içinde geç teslim kabul edilir) |
+| `lateWindowHours` | `latePolicy = penalty` ise `> 0`; `closed` ise `0` |
+| `latePenaltyPercent` | `0–100`; geç teslimin puanından düşülecek yüzde. `closed` ise `0` |
+| `missingCountsAsZero` | `true` ise notlanmamış/teslim edilmemiş ödev ortalamada 0 sayılır, `false` ise ortalamaya girmez |
+
+**SubmissionFile** (Üye 3'ün `submission_files` tablosundan)
+
+```json
+{ "id": 55, "originalName": "odev1.pdf", "sizeBytes": 482113 }
+```
+
+**Grade**
+
+```json
+{
+  "id": 31,
+  "submissionId": 88,
+  "points": 80,
+  "latePenaltyApplied": 8,
+  "finalPoints": 72,
+  "gradedBy": { "id": 2, "fullName": "Dr. Ayşe Demir" },
+  "gradedAt": "2026-11-05T10:00:00.000Z",
+  "updatedAt": "2026-11-05T10:00:00.000Z"
+}
+```
+
+`latePenaltyApplied` puan cinsindendir ve not girilirken hesaplanır: teslim geçse `points × latePenaltyPercent / 100`, değilse `0`. `finalPoints = points − latePenaltyApplied`.
+
+## Hata kodları
+
+Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandler` tarafından ortak biçime çevrilir. Arayüz kullanıcıya göstereceği metni `error.code` değerine göre seçer; `message` Türkçedir ve doğrudan gösterilebilir.
+
+`VALIDATION_ERROR` yanıtlarında hangi alanın hatalı olduğu `details` alanında gelir (form alanlarının altında göstermek için):
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Gönderilen bilgiler geçersiz",
+    "details": [{ "path": "dueAt", "message": "Teslim tarihi gelecekte olmalı" }]
+  }
+}
+```
+
+| Durum | `error.code` | Ne zaman |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Gövde, sorgu parametresi ya da yol parametresi şemaya uymuyor |
+| 401 | `UNAUTHORIZED` | Token yok, geçersiz, süresi dolmuş ya da hesap pasifleştirilmiş |
+| 401 | `INVALID_CREDENTIALS` | Girişte e-posta veya şifre yanlış (hangisinin yanlış olduğu söylenmez) |
+| 403 | `ACCOUNT_DISABLED` | Pasif hesapla giriş denendi |
+| 403 | `FORBIDDEN` | Rol uymuyor ya da kaynak başkasına ait |
+| 403 | `DEADLINE_PASSED` | Teslim süresi (ek süre ve geç teslim penceresi dahil) dolmuş |
+| 404 | `NOT_FOUND` | Kaynak yok (öğrenci için yayında olmayan ödev de dahil) |
+| 404 | `INVALID_JOIN_CODE` | Katılma koduna ait ders yok |
+| 409 | `EMAIL_TAKEN` | Bu e-postayla kayıtlı bir hesap var |
+| 409 | `ALREADY_ENROLLED` | Öğrenci bu derse zaten kayıtlı |
+| 409 | `ALREADY_PUBLISHED` | Ödev zaten yayında |
+| 409 | `HAS_SUBMISSIONS` | Teslim almış ödev silinemez |
+| 409 | `NOT_LATEST_VERSION` | Not yalnızca öğrencinin son teslim sürümüne girilebilir |
+| 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
+| 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
+| 400 / 413 / 415 | `FILE_*`, `EMPTY_FILE`, ... | Dosya yükleme hataları — [aşağıdaki tablo](#dosya-yükleme-hata-kodları-13) |
+| 500 | `INTERNAL_ERROR` | Beklenmeyen hata; ayrıntı yanıtta değil sunucu loglarında |
+
+## Kimlik doğrulama
+
+Token bir JWT'dir; içinde `sub` (kullanıcı id), `role` ve `exp` bulunur. Süresi 8 saattir (`JWT_EXPIRES_IN`). Rol değişikliği ya da pasifleştirme, `authenticate` kullanıcıyı her istekte veritabanından okuduğu için hemen geçerli olur.
+
+### `POST /api/auth/register` — herkes
+
+Yalnızca öğrenci hesabı açar; eğitmen rolünü admin atar. Gövdede `role` gönderilse bile yok sayılır.
+
+İstek:
+
+```json
+{ "email": "Ali.Yilmaz@ogr.edu.tr", "password": "gizli1234", "fullName": "Ali Yılmaz" }
+```
+
+- `email`: geçerli e-posta, küçük harfe çevrilip saklanır
+- `password`: en az 8 karakter
+- `fullName`: boş olamaz, en fazla 100 karakter
+
+Yanıt `201` — kayıt olan kullanıcı doğrudan oturum açmış olur:
+
+```json
+{ "token": "eyJhbGciOi...", "expiresAt": "2026-10-25T17:00:00.000Z", "user": { "...": "User" } }
+```
+
+Hatalar: `400 VALIDATION_ERROR`, `409 EMAIL_TAKEN`
+
+### `POST /api/auth/login` — herkes
+
+İstek:
+
+```json
+{ "email": "ali.yilmaz@ogr.edu.tr", "password": "gizli1234" }
+```
+
+Yanıt `200`: `register` ile aynı (`token`, `expiresAt`, `user`).
+
+Hatalar: `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`, `403 ACCOUNT_DISABLED`
+
+### `GET /api/auth/me` — giriş yapmış herkes
+
+Yanıt `200`: `{ "user": User }`
+
+Hatalar: `401 UNAUTHORIZED`
+
+## Sunucu saati
+
+### `GET /api/time` — giriş yapmış herkes
+
+Geri sayım bu saate göre hizalanır: arayüz `now − istemci saati` farkını hesaplayıp sayacı bu farkla çalıştırır.
+
+Yanıt `200`:
+
+```json
+{ "now": "2026-10-25T09:41:12.345Z" }
+```
+
+## Admin — kullanıcılar
+
+Bu bölümdeki tüm uçlar yalnızca `admin` rolüne açıktır; diğer roller `403 FORBIDDEN` alır.
+
+### `GET /api/admin/users`
+
+Sorgu parametreleri (hepsi isteğe bağlı):
+
+| Parametre | Değer |
+|---|---|
+| `role` | `admin`, `instructor`, `student` |
+| `status` | `active`, `inactive` |
+| `q` | Ad veya e-postada geçen metin (büyük/küçük harf duyarsız) |
+| `page`, `pageSize` | Sayfalama |
+
+Yanıt `200`: sayfalı `User` listesi, en yeni hesap önce.
+
+Hatalar: `400 VALIDATION_ERROR`
+
+### `PATCH /api/admin/users/:id/role`
+
+İstek: `{ "role": "instructor" }`
+
+Yanıt `200`: `{ "user": User }`
+
+Hatalar: `400 VALIDATION_ERROR`, `404 NOT_FOUND`, `409 CANNOT_MODIFY_SELF`, `409 CONFLICT` (dersi olan eğitmenin rolü değiştirilemez; önce dersler başka eğitmene geçmeli)
+
+### `PATCH /api/admin/users/:id/status`
+
+İstek: `{ "isActive": false }`
+
+Pasifleştirilen kullanıcı giriş yapamaz ve elindeki token da hemen geçersiz sayılır. Hesap silinmez; verisi (teslimler, notlar) korunur.
+
+Yanıt `200`: `{ "user": User }`
+
+Hatalar: `400 VALIDATION_ERROR`, `404 NOT_FOUND`, `409 CANNOT_MODIFY_SELF`
+
+## Dersler
+
+### `GET /api/courses` — giriş yapmış herkes
+
+- Eğitmen: kendi verdiği dersler
+- Öğrenci: kayıtlı olduğu dersler
+- Admin: tüm dersler
+
+Yanıt `200`: `{ "items": [Course] }`
+
+### `POST /api/courses` — eğitmen
+
+İstek:
+
+```json
+{ "code": "CEN317", "name": "Yazılım Mühendisliği", "term": "2026 Güz" }
+```
+
+Katılma kodu sunucuda üretilir (8 karakter, karışması kolay `0/O`, `1/I` harfleri olmadan).
+
+Yanıt `201`: `{ "course": Course }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`
+
+### `GET /api/courses/:id` — dersin eğitmeni, kayıtlı öğrenci, admin
+
+Yanıt `200`: `{ "course": Course }`
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `POST /api/courses/join` — öğrenci
+
+İstek: `{ "joinCode": "K7M2QX9A" }` (büyük/küçük harf duyarsız)
+
+Yanıt `201`: `{ "course": Course }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 INVALID_JOIN_CODE`, `409 ALREADY_ENROLLED`
+
+### `GET /api/courses/:id/students` — dersin eğitmeni, admin
+
+Yanıt `200`, ada göre sıralı:
+
+```json
+{
+  "items": [
+    { "id": 7, "fullName": "Ali Yılmaz", "email": "ali.yilmaz@ogr.edu.tr", "enrolledAt": "2026-10-21T12:00:00.000Z" }
+  ]
+}
+```
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+## Ödevler
+
+### `GET /api/courses/:id/assignments` — dersin eğitmeni, kayıtlı öğrenci
+
+- Eğitmen: taslaklar dahil tüm ödevler
+- Öğrenci: yalnızca yayındaki ödevler. Her ödevde kendi durumu da gelir:
+
+```json
+{
+  "items": [
+    {
+      "...": "Assignment",
+      "effectiveDueAt": "2026-11-04T20:59:00.000Z",
+      "myStatus": "submitted"
+    }
+  ]
+}
+```
+
+- `effectiveDueAt`: öğrenciye ek süre tanınmışsa onun bitiş tarihi, yoksa `dueAt`
+- `myStatus`: `submitted` (zamanında), `late` (geç teslim), `missing` (teslim yok)
+
+Sıralama: `dueAt` artan.
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `POST /api/courses/:id/assignments` — dersin eğitmeni
+
+İstek: `Assignment` alanlarından `id`, `courseId`, `isPublished`, `publishedAt`, `createdAt`, `updatedAt` hariç hepsi. Ödev taslak olarak oluşur (`isPublished: false`); yönerge dosyası ayrıca `POST /api/assignments/:id/files` ile yüklenir.
+
+```json
+{
+  "title": "Ödev 1 — Gereksinim Analizi",
+  "description": "SRS belgesini hazırlayın.",
+  "dueAt": "2026-11-02T20:59:00.000Z",
+  "weight": 20,
+  "maxPoints": 100,
+  "allowedExtensions": ["pdf", "docx"],
+  "maxFileSizeBytes": 10485760,
+  "latePolicy": "penalty",
+  "lateWindowHours": 24,
+  "latePenaltyPercent": 10,
+  "missingCountsAsZero": true
+}
+```
+
+Yanıt `201`: `{ "assignment": Assignment }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/assignments/:id` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "assignment": Assignment }`. Öğrenciye ayrıca `effectiveDueAt` ve `myStatus` (yukarıdaki gibi) ile yönerge dosyaları döner:
+
+```json
+{ "assignment": { "...": "Assignment", "effectiveDueAt": "...", "myStatus": "missing", "files": [{ "id": 4, "originalName": "yonerge.pdf", "sizeBytes": 120334 }] } }
+```
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ödev de)
+
+### `PATCH /api/assignments/:id` — dersin eğitmeni
+
+İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir.
+
+Yanıt `200`: `{ "assignment": Assignment }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `DELETE /api/assignments/:id` — dersin eğitmeni
+
+Yanıt `204`
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`, `409 HAS_SUBMISSIONS`
+
+### `POST /api/assignments/:id/publish` — dersin eğitmeni
+
+Ödevi yayına alır ve dersin tüm öğrencilerine `notify()` ile bildirim gönderir. Teslim tarihi geçmişse yayınlanamaz.
+
+Yanıt `200`: `{ "assignment": Assignment }`
+
+Hatalar: `400 VALIDATION_ERROR` (teslim tarihi geçmiş), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ALREADY_PUBLISHED`
+
+## Ek süre
+
+### `POST /api/assignments/:id/extensions` — dersin eğitmeni
+
+Tek bir öğrenciye yeni bitiş tarihi tanır. Aynı öğrenciye tekrar gönderilirse önceki ek sürenin yerine geçer.
+
+İstek:
+
+```json
+{ "studentId": 7, "newDueAt": "2026-11-04T20:59:00.000Z" }
+```
+
+- `newDueAt`: ödevin `dueAt` değerinden sonra ve gelecekte olmalı
+- `studentId`: derse kayıtlı bir öğrenci olmalı
+
+Yanıt `201` (yeni) veya `200` (güncellendi):
+
+```json
+{ "extension": { "id": 9, "assignmentId": 12, "studentId": 7, "newDueAt": "2026-11-04T20:59:00.000Z", "createdAt": "..." } }
+```
+
+Hatalar: `400 VALIDATION_ERROR` (öğrenci derse kayıtlı değil dahil), `403 FORBIDDEN`, `404 NOT_FOUND`
+
+## Teslimler
+
+### `POST /api/assignments/:id/submissions` — derse kayıtlı öğrenci (Üye 3)
+
+Dosya yükleme hattı Üye 3'ündür; adımlar `docs/is-bolumu.pdf` §3.1'de. `multipart/form-data`, dosya `file` alanında. Her yükleme yeni bir sürüm oluşturur; eski sürümler silinmez ama ortalamaya yalnızca son sürüm girer.
+
+Yanıt `201`:
+
+```json
+{
+  "submission": {
+    "id": 88,
+    "assignmentId": 12,
+    "version": 2,
+    "isLate": false,
+    "submittedAt": "2026-11-01T18:22:05.000Z",
+    "file": { "id": 55, "originalName": "odev1.pdf", "sizeBytes": 482113 }
+  }
+}
+```
+
+Hatalar: `403 FORBIDDEN`, `403 DEADLINE_PASSED`, `404 NOT_FOUND`, ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
+
+### `GET /api/assignments/:id/submissions` — dersin eğitmeni
+
+Dersteki **her öğrenci** için bir satır döner (teslim etmeyenler dahil); notlandırma ekranının sol listesi budur.
+
+```json
+{
+  "items": [
+    {
+      "student": { "id": 7, "fullName": "Ali Yılmaz", "email": "ali.yilmaz@ogr.edu.tr" },
+      "status": "late",
+      "extension": { "newDueAt": "2026-11-04T20:59:00.000Z" },
+      "latestSubmission": {
+        "id": 88,
+        "version": 2,
+        "isLate": true,
+        "submittedAt": "2026-11-03T08:10:00.000Z",
+        "file": { "id": 55, "originalName": "odev1.pdf", "sizeBytes": 482113 }
+      },
+      "grade": { "...": "Grade" }
+    }
+  ]
+}
+```
+
+- `status`: `submitted`, `late`, `missing`
+- `extension`, `latestSubmission`, `grade`: yoksa `null`
+
+Sorgu parametresi `?filter=ungraded|late|all` (varsayılan `all`).
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/assignments/:id/my-submissions` — derse kayıtlı öğrenci
+
+Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce. Not yalnızca notlanmış sürümde dolu gelir.
+
+```json
+{
+  "items": [
+    {
+      "id": 88,
+      "version": 2,
+      "isLate": false,
+      "submittedAt": "2026-11-01T18:22:05.000Z",
+      "file": { "id": 55, "originalName": "odev1.pdf", "sizeBytes": 482113 },
+      "grade": null
+    }
+  ]
+}
+```
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+## Notlar ve geri bildirim
+
+### `PUT /api/submissions/:id/grade` — dersin eğitmeni
+
+Not girer ya da günceller. Geç teslim cezası sunucuda hesaplanır; istemci göndermez. Öğrenciye `notify()` ile bildirim gider.
+
+İstek: `{ "points": 80 }` — `0 ≤ points ≤ maxPoints`, en fazla 2 ondalık
+
+Yanıt `201` (ilk not) veya `200` (güncelleme):
+
+```json
+{ "grade": { "...": "Grade" }, "previousPoints": 60 }
+```
+
+`previousPoints` ilk notta `null`'dır; arayüz "güncellendi" etiketini buna göre gösterir.
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_LATEST_VERSION`
+
+### `GET /api/grades/:id/feedback` — dersin eğitmeni, notun sahibi öğrenci
+
+Yanıt `200`, eskiden yeniye:
+
+```json
+{
+  "items": [
+    {
+      "id": 14,
+      "gradeId": 31,
+      "author": { "id": 2, "fullName": "Dr. Ayşe Demir", "role": "instructor" },
+      "body": "Kullanım senaryoları eksik.",
+      "createdAt": "2026-11-05T10:01:00.000Z"
+    }
+  ]
+}
+```
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `POST /api/grades/:id/feedback` — dersin eğitmeni, notun sahibi öğrenci
+
+Eğitmen yorum yazar, öğrenci cevap verir.
+
+İstek: `{ "body": "Kullanım senaryoları eksik." }` — boş olamaz, en fazla 2000 karakter
+
+Yanıt `201`: `{ "feedback": Feedback }` (yukarıdaki öğe biçiminde)
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+## Raporlar
+
+Ortalama hiçbir tabloda saklanmaz; her istekte `student_course_average` görünümünden hesaplanır. Bu yüzden not, ağırlık ya da ödev listesi değişince sonraki istekte ortalama kendiliğinden günceldir. Ortalamalar **0–100 ölçeğindedir** (her ödevin `finalPoints / maxPoints × 100` değeri ağırlıklandırılır) ve 2 ondalığa yuvarlanır. Hesaba katılacak ödev yoksa `null` döner.
+
+### `GET /api/courses/:id/my-average` — derse kayıtlı öğrenci
+
+```json
+{
+  "courseId": 3,
+  "average": 78.5,
+  "classAverage": 71.25,
+  "items": [
+    {
+      "assignmentId": 12,
+      "title": "Ödev 1 — Gereksinim Analizi",
+      "dueAt": "2026-11-02T20:59:00.000Z",
+      "weight": 20,
+      "maxPoints": 100,
+      "status": "late",
+      "grade": { "id": 31, "points": 80, "latePenaltyApplied": 8, "finalPoints": 72 },
+      "countsInAverage": true
+    }
+  ]
+}
+```
+
+- `items`: yalnızca yayındaki ödevler, `dueAt` artan
+- `grade`: notlanmamışsa `null`
+- `countsInAverage`: notlanmışsa ya da ödevde `missingCountsAsZero` açıksa `true`
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/courses/:id/stats` — dersin eğitmeni
+
+```json
+{
+  "studentCount": 42,
+  "classAverage": 71.25,
+  "assignments": [
+    {
+      "assignmentId": 12,
+      "title": "Ödev 1 — Gereksinim Analizi",
+      "dueAt": "2026-11-02T20:59:00.000Z",
+      "submittedCount": 38,
+      "lateCount": 5,
+      "missingCount": 4,
+      "submissionRate": 0.9
+    }
+  ],
+  "gradeDistribution": [
+    { "min": 0, "max": 10, "count": 1 },
+    { "min": 90, "max": 100, "count": 6 }
+  ],
+  "missingSubmissions": [
+    {
+      "assignmentId": 12,
+      "title": "Ödev 1 — Gereksinim Analizi",
+      "students": [{ "id": 9, "fullName": "Can Öz", "email": "can.oz@ogr.edu.tr" }]
+    }
+  ]
+}
+```
+
+- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `submissionRate = submittedCount / studentCount`
+- `gradeDistribution`: öğrenci ortalamalarının 10'luk aralıklara dağılımı; her zaman 10 aralık döner (`[0,10)`, …, `[90,100]`), boşların `count` değeri `0`'dır. Ortalaması `null` olan öğrenci sayılmaz
+- `missingSubmissions`: yalnızca teslim tarihi (ek süre dahil) geçmiş ödevler için teslim etmeyenler
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/courses/:id/gradebook.csv` — dersin eğitmeni
+
+Yanıt `200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="CEN317-not-cizelgesi.csv"`.
+
+- Excel'de Türkçe karakterler bozulmasın diye dosya UTF-8 BOM ile başlar
+- Ayırıcı `;`, ondalık ayırıcı `,` (Türkçe Excel ayarı)
+- Satır başına bir öğrenci, ada göre sıralı. Sütunlar: `Ad Soyad;E-posta;<her yayındaki ödevin başlığı>;Ortalama`. Ödev hücresinde `finalPoints`; notlanmamışsa boş
+
+```text
+Ad Soyad;E-posta;Ödev 1 — Gereksinim Analizi;Ödev 2;Ortalama
+Ali Yılmaz;ali.yilmaz@ogr.edu.tr;72;90,5;81,25
+```
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (JSON hata biçiminde)
+
+## Dosyalar ve bildirimler (Üye 3)
+
+Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `authenticate` / `requireRole` / `AppError` kullanılır.
+
+| Metot | Yol | Rol | Açıklama |
+|---|---|---|---|
+| POST | `/api/assignments/:id/files` | Dersin eğitmeni | Yönerge dosyası yükleme (`multipart`, `file` alanı) |
+| GET | `/api/files/assignments/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Yönerge dosyasını indirme |
+| GET | `/api/files/submissions/:fileId` | Dersin eğitmeni, dosyanın sahibi öğrenci | Teslim dosyasını indirme; başkası `403` |
+| GET | `/api/notifications` | Herkes | Kullanıcının bildirimleri |
+| PATCH | `/api/notifications/:id/read` | Bildirimin sahibi | Okundu işaretle |
+| PATCH | `/api/notifications/read-all` | Herkes | Hepsini okundu işaretle |
+
+İndirme uçları dosyayı `Content-Disposition` başlığında orijinal adıyla akıtır.
+
 ## Dosya yükleme hata kodları (#13)
 
 Yükleme uçlarında dosya `multipart/form-data` içinde `file` alanıyla gönderilir. İzinli uzantılar ve azami boyut her ödevin kendi satırından okunur.
@@ -42,3 +682,49 @@ storage/assignments/<uuid>   yönerge dosyaları   → assignment_files
 | `checksum` | `checksum_sha256` | 64 karakter hex SHA-256 |
 
 Dosya satırını yazan transaction başarısız olursa çağıran `remove(kind, storedName)` ile diskteki dosyayı silmelidir.
+
+## Katmanlar arası fonksiyonlar
+
+Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önce gruba haber verilir. `db` / `tx` parametresi `query(text, params)` metodu olan herhangi bir `pg` nesnesidir (`pool` ya da `pool.connect()` ile alınmış, transaction içindeki client).
+
+### `checkDeadline(db, assignmentId, studentId, now = new Date())` — Üye 2 → Üye 3
+
+`api/src/services/deadline.js`
+
+- Teslim kabul edilebiliyorsa `{ allowed: true, isLate: boolean, dueAt: Date }` döner. `dueAt`, ek süre varsa onun bitiş tarihidir.
+- Süre (ve `penalty` politikasında geç teslim penceresi) dolmuşsa `AppError(403, 'DEADLINE_PASSED', 'Teslim süresi doldu')` fırlatır.
+- Ödev yoksa ya da yayında değilse `AppError(404, 'NOT_FOUND', ...)` fırlatır.
+- Yalnızca sunucu saatine bakar; `now` parametresi sadece testlerde saati sabitlemek içindir, uçlardan istemci saati geçirilmez.
+- Yükleme hattı tarafından iki kez çağrılır: istek geldiğinde (dosya okunmadan) ve kayıt yazılmadan hemen önce.
+
+### `createSubmission(tx, { assignmentId, studentId, isLate })` — Üye 2 → Üye 3
+
+`api/src/services/submissions.js`
+
+- `tx` çağıran tarafın açtığı transaction'daki client'tır; fonksiyon `BEGIN` / `COMMIT` / `ROLLBACK` yapmaz. Üye 3 dosya satırını (`submission_files`) aynı transaction'da ekler, hata olursa geri alır ve diskteki dosyayı siler.
+- Yeni sürüm numarasını `MAX(version) + 1` ile alır (aynı öğrencinin eşzamanlı iki yüklemesi kilitle sıraya sokulur) ve `submissions` satırını ekler.
+- Döner: `{ id, version, isLate, submittedAt }`.
+
+### `notify(userIds, kind, title, relatedId)` — Üye 3 → Üye 2
+
+`api/src/notifications/notify.js`
+
+- `userIds`: alıcı kullanıcı id dizisi (boş dizi geçerli, hiçbir şey yapmaz)
+- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`
+- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`) ya da teslim id'si (`grade_posted`)
+- Asla hata fırlatmaz; bildirim başarısız olsa da ana işlem geri alınmaz. Üye 2 bu fonksiyonu kendi transaction'ı **commit edildikten sonra** çağırır.
+
+### Middleware ve yardımcılar — Üye 2 → Üye 3
+
+`api/src/middleware/`
+
+| Ad | Ne yapar |
+|---|---|
+| `authenticate` | `Authorization: Bearer` token'ını doğrular, kullanıcıyı veritabanından okur, pasifse `401`. `req.user = { id, email, fullName, role }` |
+| `requireRole(...roles)` | `req.user.role` listede değilse `403 FORBIDDEN`. Örnek: `requireRole('instructor')` |
+| `requireCourseInstructor` | Yoldaki ders/ödevin eğitmeni `req.user` değilse `403`, kaynak yoksa `404` |
+| `requireEnrollment` | `req.user` yoldaki derse/ödeve kayıtlı öğrenci değilse `403`, kaynak yoksa `404` |
+| `validate({ body, query, params })` | zod şemalarıyla doğrular, hatada `400 VALIDATION_ERROR` + `details` |
+| `errorHandler` | En sonda bağlanır; `AppError`'ı ortak biçime, diğer her şeyi `500 INTERNAL_ERROR`'a çevirir |
+
+`AppError(status, code, message)` `api/src/errors.js` içindedir; tüm katmanlar hata fırlatırken bunu kullanır.
