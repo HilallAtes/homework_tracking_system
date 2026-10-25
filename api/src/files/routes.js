@@ -1,0 +1,107 @@
+const path = require('path');
+const express = require('express');
+const { z } = require('zod');
+const { pool } = require('../db');
+const { AppError } = require('../errors');
+const { authenticate, requireCourseInstructor, validate } = require('../middleware');
+const { getFileStore, lazyUploader, INSTRUCTION_FILE_RULES, formatFile } = require('./index');
+
+const fileIdParams = z.object({
+  fileId: z.string().regex(/^[1-9]\d*$/, 'Kimlik pozitif tam sayı olmalı').transform(Number),
+});
+
+// Dosyayı orijinal adıyla akıtır. Diskteki yol yalnızca UUID addan üretilir (pathOf);
+// storage/ hiçbir yerde statik olarak sunulmaz, dosyaya tek yol bu uçlardır.
+async function sendStoredFile(res, kind, row) {
+  const filePath = path.resolve(getFileStore().pathOf(kind, row.stored_name));
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+  try {
+    await new Promise((resolve, reject) => {
+      res.download(filePath, row.original_name, (err) => (err ? reject(err) : resolve()));
+    });
+  } catch (err) {
+    if (res.headersSent) return; // akış yarıda koptu; yanıt değiştirilemez
+    if (err.code === 'ENOENT') throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+    throw err;
+  }
+}
+
+// /api/files
+const filesRouter = express.Router();
+filesRouter.use(authenticate);
+
+// Teslim dosyası: yalnızca dosyanın sahibi öğrenci ve dersin eğitmeni
+filesRouter.get('/submissions/:fileId', validate({ params: fileIdParams }), async (req, res) => {
+  const { rows: [file] } = await pool.query(
+    `SELECT f.*, s.student_id, c.instructor_id
+     FROM submission_files f
+     JOIN submissions s ON s.id = f.submission_id
+     JOIN assignments a ON a.id = s.assignment_id
+     JOIN courses c ON c.id = a.course_id
+     WHERE f.id = $1`,
+    [req.params.fileId],
+  );
+  if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  const { id, role } = req.user;
+  const isOwner = role === 'student' && file.student_id === id;
+  const isInstructor = role === 'instructor' && file.instructor_id === id;
+  if (!isOwner && !isInstructor) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
+
+  await sendStoredFile(res, 'submissions', file);
+});
+
+// Yönerge dosyası: dersin eğitmeni ve derse kayıtlı öğrenciler (öğrenci için ödev yayında olmalı)
+filesRouter.get('/assignments/:fileId', validate({ params: fileIdParams }), async (req, res) => {
+  const { rows: [file] } = await pool.query(
+    `SELECT f.*, a.is_published, c.instructor_id,
+            EXISTS (SELECT 1 FROM enrollments e WHERE e.course_id = a.course_id AND e.student_id = $2) AS enrolled
+     FROM assignment_files f
+     JOIN assignments a ON a.id = f.assignment_id
+     JOIN courses c ON c.id = a.course_id
+     WHERE f.id = $1`,
+    [req.params.fileId, req.user.id],
+  );
+  if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  const { id, role } = req.user;
+  const isInstructor = role === 'instructor' && file.instructor_id === id;
+  const isStudent = role === 'student' && file.enrolled;
+  if (!isInstructor && !isStudent) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
+  // Öğrenci yayında olmayan ödevi göremez (docs/api.md, Genel kurallar)
+  if (isStudent && !file.is_published) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  await sendStoredFile(res, 'assignments', file);
+});
+
+// /api/assignments
+const assignmentFilesRouter = express.Router();
+
+// Yetki kontrolü dosya okunmadan önce yapılır: yetkisiz isteğin dosyası diske hiç yazılmaz
+assignmentFilesRouter.post(
+  '/:id/files',
+  authenticate,
+  requireCourseInstructor('assignment'),
+  lazyUploader(async () => INSTRUCTION_FILE_RULES),
+  async (req, res) => {
+    const store = getFileStore();
+    const saved = await store.save('assignments', req.file);
+    let row;
+    try {
+      ({ rows: [row] } = await pool.query(
+        `INSERT INTO assignment_files
+           (assignment_id, uploaded_by, stored_name, original_name, ext, size_bytes, checksum_sha256)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING *`,
+        [req.assignment.id, req.user.id, saved.storedName, saved.originalName, saved.ext, saved.sizeBytes,
+          saved.checksum],
+      ));
+    } catch (err) {
+      await store.remove('assignments', saved.storedName);
+      throw err;
+    }
+    res.status(201).json({ file: formatFile(row) });
+  },
+);
+
+module.exports = { filesRouter, assignmentFilesRouter };
