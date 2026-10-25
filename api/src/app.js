@@ -1,5 +1,7 @@
 const express = require('express');
 const { pool } = require('./db');
+const authRoutes = require('./routes/auth');
+const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 app.use(express.json());
@@ -13,6 +15,9 @@ app.get('/health', async (req, res) => {
   }
 });
 
-// Rotalar buraya eklenir: app.use('/api/auth', require('./routes/auth'));
+app.use('/api/auth', authRoutes);
+
+app.use(errorHandler);
 
 module.exports = app;
+
