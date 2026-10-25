@@ -40,17 +40,6 @@ docker compose up -d db
 cd api && npm install && npm run migrate && npm run dev
 ```
 
-### Migration ve seed
-
-| Komut (`api/` içinde) | Ne yapar |
-|---|---|
-| `npm run migrate:create -- users-tablosu` | `db/migrations/` altında yeni SQL migration dosyası açar |
-| `npm run migrate` / `npm run migrate:down` | Migration'ları uygular / son migration'ı geri alır |
-| `npm run seed` | `db/seed/01-*.js`, `02-*.js` … dosyalarını sırayla, tek transaction'da çalıştırır |
-| `npm test` / `npm run lint` | Testler (veritabanı açık olmalı) / ESLint |
-
-Migration dosyası `-- Up Migration` ve `-- Down Migration` bölümlerinden oluşur. Bir seed dosyası `module.exports = async (client) => { await client.query(...) }` biçimindedir.
-
 ### Seed hesapları
 
 API her açılışta seed'i çalıştırır; hesaplar ve dersler her zaman aşağıdaki haline döner. Tüm hesapların şifresi **`gizli1234`** (`SEED_PASSWORD` ile değişir).
@@ -72,6 +61,17 @@ API her açılışta seed'i çalıştırır; hesaplar ve dersler her zaman aşa�
 | CEN304 | Veritabanı Yönetim Sistemleri | `P4N8R3TW` |
 
 Mimari, dosya hattı, bildirimler ve ortam değişkenleri: [docs/integration.md](docs/integration.md)
+
+### Migration ve seed
+
+| Komut (`api/` içinde) | Ne yapar |
+|---|---|
+| `npm run migrate:create -- users-tablosu` | `db/migrations/` altında yeni SQL migration dosyası açar |
+| `npm run migrate` / `npm run migrate:down` | Migration'ları uygular / son migration'ı geri alır |
+| `npm run seed` | `db/seed/01-*.js`, `02-*.js` … dosyalarını sırayla, tek transaction'da çalıştırır |
+| `npm test` / `npm run lint` | Testler (veritabanı açık olmalı) / ESLint |
+
+Migration dosyası `-- Up Migration` ve `-- Down Migration` bölümlerinden oluşur. Bir seed dosyası `module.exports = async (client) => { await client.query(...) }` biçimindedir.
 
 ## Çalışma kuralları
 
