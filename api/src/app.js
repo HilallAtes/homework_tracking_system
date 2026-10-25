@@ -1,6 +1,9 @@
 const express = require('express');
 const { pool } = require('./db');
 const authRoutes = require('./routes/auth');
+const timeRoutes = require('./routes/time');
+const adminRoutes = require('./routes/admin');
+const courseRoutes = require('./routes/courses');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -16,6 +19,9 @@ app.get('/health', async (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/time', timeRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/courses', courseRoutes);
 
 app.use(errorHandler);
 
