@@ -51,6 +51,28 @@ cd api && npm install && npm run migrate && npm run dev
 
 Migration dosyası `-- Up Migration` ve `-- Down Migration` bölümlerinden oluşur. Bir seed dosyası `module.exports = async (client) => { await client.query(...) }` biçimindedir.
 
+### Seed hesapları
+
+API her açılışta seed'i çalıştırır; hesaplar ve dersler her zaman aşağıdaki haline döner. Tüm hesapların şifresi **`gizli1234`** (`SEED_PASSWORD` ile değişir).
+
+| Rol | E-posta | Ad | Dersler |
+|---|---|---|---|
+| Admin | `admin@ogr.edu.tr` | Sistem Yöneticisi | — |
+| Eğitmen | `ayse.demir@ogr.edu.tr` | Dr. Ayşe Demir | CEN317'nin eğitmeni |
+| Eğitmen | `mehmet.kaya@ogr.edu.tr` | Doç. Dr. Mehmet Kaya | CEN304'ün eğitmeni |
+| Öğrenci | `ali.yilmaz@ogr.edu.tr` | Ali Yılmaz | CEN317, CEN304 |
+| Öğrenci | `can.oz@ogr.edu.tr` | Can Öz | CEN317, CEN304 |
+| Öğrenci | `zeynep.celik@ogr.edu.tr` | Zeynep Çelik | CEN317, CEN304 |
+| Öğrenci | `elif.sahin@ogr.edu.tr` | Elif Şahin | CEN317 |
+| Öğrenci | `burak.aydin@ogr.edu.tr` | Burak Aydın | CEN317 |
+
+| Ders | Ad | Katılma kodu |
+|---|---|---|
+| CEN317 | Yazılım Mühendisliği | `K7M2QX9A` |
+| CEN304 | Veritabanı Yönetim Sistemleri | `P4N8R3TW` |
+
+Mimari, dosya hattı, bildirimler ve ortam değişkenleri: [docs/integration.md](docs/integration.md)
+
 ## Çalışma kuralları
 
 - `main` dalına doğrudan push atılmaz. Herkes kendi dalını açar: `fe/...`, `be/...`, `ops/...`
