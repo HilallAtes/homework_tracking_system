@@ -2,7 +2,12 @@
 // Her dosya async (client) => { ... } fonksiyonu export eder; hepsi tek transaction'da çalışır.
 const fs = require('fs');
 const path = require('path');
-const { Client } = require(require.resolve('pg', { paths: [path.join(__dirname, '../../api')] }));
+const apiPath = path.join(__dirname, '../../api');
+require(require.resolve('dotenv', { paths: [apiPath] })).config({
+  path: path.resolve(__dirname, '../../.env'),
+  quiet: true,
+});
+const { Client } = require(require.resolve('pg', { paths: [apiPath] }));
 
 async function main() {
   const files = fs.readdirSync(__dirname).filter((f) => /^\d+-.*\.js$/.test(f)).sort();
