@@ -648,21 +648,6 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 
 İndirme uçları dosyayı `Content-Disposition` başlığında orijinal adıyla akıtır.
 
-### Yönerge dosyası ve indirme ayrıntıları (#19)
-
-`POST /api/assignments/:id/files` — yalnızca dersin eğitmeni. Yetki kontrolü dosya okunmadan yapılır; yetkisiz isteğin dosyası diske yazılmaz. Yönerge dosyaları ödevin teslim kurallarına bağlı değildir: imzası doğrulanabilen her tür (`pdf`, `docx`, `zip`, `txt`, ...), en fazla **20 MB**. Bir ödevin birden fazla yönerge dosyası olabilir.
-
-Yanıt `201`: `{ "file": { "id": 4, "originalName": "yonerge.pdf", "sizeBytes": 120334 } }`
-
-Hatalar: `401`, `403 FORBIDDEN`, `404 NOT_FOUND`, ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
-
-`GET /api/files/assignments/:fileId` ve `GET /api/files/submissions/:fileId`:
-
-- Başarılıysa dosyanın kendisi döner (JSON değil): `Content-Disposition: attachment; filename*=UTF-8''<orijinal ad>`, `Cache-Control: private, no-store`.
-- Yetkisi olmayan kullanıcı `403 FORBIDDEN` (başkasının dosya id'siyle deneme dahil). Öğrenci için taslak ödevin yönerge dosyası `404`.
-- Dosya yoksa (ya da satırı olup diskte yoksa) `404 NOT_FOUND`; geçersiz id `400 VALIDATION_ERROR`.
-- Arayüz bu uçları `<a href>` ile değil, token'lı istekle (`responseType: 'blob'`) çağırmalı; `Authorization` başlığı olmadan `401` döner.
-
 ## Dosya yükleme hata kodları (#13)
 
 Yükleme uçlarında dosya `multipart/form-data` içinde `file` alanıyla gönderilir. İzinli uzantılar ve azami boyut her ödevin kendi satırından okunur.
@@ -697,6 +682,21 @@ storage/assignments/<uuid>   yönerge dosyaları   → assignment_files
 | `checksum` | `checksum_sha256` | 64 karakter hex SHA-256 |
 
 Dosya satırını yazan transaction başarısız olursa çağıran `remove(kind, storedName)` ile diskteki dosyayı silmelidir.
+
+### Yönerge dosyası ve indirme ayrıntıları (#19)
+
+`POST /api/assignments/:id/files` — yalnızca dersin eğitmeni. Yetki kontrolü dosya okunmadan yapılır; yetkisiz isteğin dosyası diske yazılmaz. Yönerge dosyaları ödevin teslim kurallarına bağlı değildir: imzası doğrulanabilen her tür (`pdf`, `docx`, `zip`, `txt`, ...), en fazla **20 MB**. Bir ödevin birden fazla yönerge dosyası olabilir.
+
+Yanıt `201`: `{ "file": { "id": 4, "originalName": "yonerge.pdf", "sizeBytes": 120334 } }`
+
+Hatalar: `401`, `403 FORBIDDEN`, `404 NOT_FOUND`, ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
+
+`GET /api/files/assignments/:fileId` ve `GET /api/files/submissions/:fileId`:
+
+- Başarılıysa dosyanın kendisi döner (JSON değil): `Content-Disposition: attachment; filename*=UTF-8''<orijinal ad>`, `Cache-Control: private, no-store`.
+- Yetkisi olmayan kullanıcı `403 FORBIDDEN` (başkasının dosya id'siyle deneme dahil). Öğrenci için taslak ödevin yönerge dosyası `404`.
+- Dosya yoksa (ya da satırı olup diskte yoksa) `404 NOT_FOUND`; geçersiz id `400 VALIDATION_ERROR`.
+- Arayüz bu uçları `<a href>` ile değil, token'lı istekle (`responseType: 'blob'`) çağırmalı; `Authorization` başlığı olmadan `401` döner.
 
 ## Katmanlar arası fonksiyonlar
 
