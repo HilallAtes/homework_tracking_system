@@ -10,6 +10,7 @@
     "migrate:down": "node-pg-migrate down -m ../db/migrations -j sql",
     "migrate:create": "node-pg-migrate create -m ../db/migrations -j sql",
     "seed": "node ../db/seed/run.js",
+    "cron:reminders": "node src/notifications/run-reminders.js",
     "lint": "eslint .",
     "test": "jest --runInBand"
   },
@@ -22,6 +23,7 @@
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
+    "node-cron": "^4.6.0",
     "node-pg-migrate": "^9.0.0",
     "pg": "^8.23.1",
     "zod": "^4.6.7"

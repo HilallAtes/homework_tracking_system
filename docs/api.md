@@ -648,6 +648,35 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 
 İndirme uçları dosyayı `Content-Disposition` başlığında orijinal adıyla akıtır.
 
+### Bildirimler (#24)
+
+**Notification**
+
+```json
+{
+  "id": 41,
+  "kind": "assignment_published",
+  "title": "Yeni ödev: Ödev 1 — Gereksinim Analizi",
+  "relatedId": 12,
+  "isRead": false,
+  "readAt": null,
+  "createdAt": "2026-10-25T08:00:00.000Z"
+}
+```
+
+- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`
+- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si. Arayüz bildirime tıklanınca buna göre yönlendirir.
+
+`GET /api/notifications?unread=true&page=1&pageSize=20` — en yeni önce, sayfalı. `unread=true` yalnızca okunmamışları döner. Zil rozetindeki sayı için her yanıtta `unreadCount` gelir:
+
+```json
+{ "items": [], "page": 1, "pageSize": 20, "total": 0, "unreadCount": 0 }
+```
+
+`PATCH /api/notifications/:id/read` → `200 { "notification": Notification }`. Zaten okunmuşsa `readAt` değişmez. Başkasının bildirimi `403 FORBIDDEN`, olmayan `404 NOT_FOUND`.
+
+`PATCH /api/notifications/read-all` → `200 { "updated": 3 }` (okundu yapılan bildirim sayısı)
+
 ## Dosya yükleme hata kodları (#13)
 
 Yükleme uçlarında dosya `multipart/form-data` içinde `file` alanıyla gönderilir. İzinli uzantılar ve azami boyut her ödevin kendi satırından okunur.

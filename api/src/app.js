@@ -4,6 +4,7 @@ const authRoutes = require('./routes/auth');
 const timeRoutes = require('./routes/time');
 const adminRoutes = require('./routes/admin');
 const courseRoutes = require('./routes/courses');
+const notificationRoutes = require('./notifications/routes');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -22,6 +23,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/time', timeRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', courseRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use(errorHandler);
 
