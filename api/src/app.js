@@ -6,6 +6,7 @@ const adminRoutes = require('./routes/admin');
 const courseRoutes = require('./routes/courses');
 const notificationRoutes = require('./notifications/routes');
 const errorHandler = require('./middleware/errorHandler');
+const { filesRouter, assignmentFilesRouter } = require('./files/routes');
 
 const app = express();
 app.use(express.json());
@@ -21,6 +22,8 @@ app.get('/health', async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/time', timeRoutes);
+app.use('/api/files', filesRouter);
+app.use('/api/assignments', assignmentFilesRouter);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', courseRoutes);
 app.use('/api/notifications', notificationRoutes);

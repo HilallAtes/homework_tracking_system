@@ -690,6 +690,43 @@ Yükleme uçlarında dosya `multipart/form-data` içinde `file` alanıyla gönde
 | 413 | `FILE_TOO_LARGE` | Ödevin boyut limiti aşıldı (mesajda limit yazar: "Dosya en fazla 10 MB olabilir") |
 | 415 | `UNSUPPORTED_FILE_TYPE` | Uzantı izinli değil ya da dosyanın içeriği uzantısıyla uyuşmuyor |
 
+## Dosya deposu (#12)
+
+Doğrulanan dosya `createFileStore().save(kind, req.file)` ile `storage/tmp/`'den kalıcı klasöre taşınır. `storage/` web kökünün dışındadır; Nginx sunmaz, dosyalar yalnızca yetkili indirme uçlarından (#19) akıtılır.
+
+```
+storage/tmp/<uuid>           doğrulama bekleyen geçici dosya
+storage/submissions/<uuid>   öğrenci teslimleri  → submission_files
+storage/assignments/<uuid>   yönerge dosyaları   → assignment_files
+```
+
+`save()` dönüşü, dosya tablolarına yazılacak alanlar:
+
+| Alan | Kolon (önerilen) | Açıklama |
+|---|---|---|
+| `storedName` | `stored_name` | Diskteki UUID ad |
+| `originalName` | `original_name` | Kullanıcının dosya adı; yalnızca veritabanında tutulur, indirmede `Content-Disposition`'a yazılır |
+| `ext` | `ext` | Doğrulanmış uzantı (küçük harf) |
+| `sizeBytes` | `size_bytes` | Bayt cinsinden boyut |
+| `checksum` | `checksum_sha256` | 64 karakter hex SHA-256 |
+
+Dosya satırını yazan transaction başarısız olursa çağıran `remove(kind, storedName)` ile diskteki dosyayı silmelidir.
+
+### Yönerge dosyası ve indirme ayrıntıları (#19)
+
+`POST /api/assignments/:id/files` — yalnızca dersin eğitmeni. Yetki kontrolü dosya okunmadan yapılır; yetkisiz isteğin dosyası diske yazılmaz. Yönerge dosyaları ödevin teslim kurallarına bağlı değildir: imzası doğrulanabilen her tür (`pdf`, `docx`, `zip`, `txt`, ...), en fazla **20 MB**. Bir ödevin birden fazla yönerge dosyası olabilir.
+
+Yanıt `201`: `{ "file": { "id": 4, "originalName": "yonerge.pdf", "sizeBytes": 120334 } }`
+
+Hatalar: `401`, `403 FORBIDDEN`, `404 NOT_FOUND`, ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
+
+`GET /api/files/assignments/:fileId` ve `GET /api/files/submissions/:fileId`:
+
+- Başarılıysa dosyanın kendisi döner (JSON değil): `Content-Disposition: attachment; filename*=UTF-8''<orijinal ad>`, `Cache-Control: private, no-store`.
+- Yetkisi olmayan kullanıcı `403 FORBIDDEN` (başkasının dosya id'siyle deneme dahil). Öğrenci için taslak ödevin yönerge dosyası `404`.
+- Dosya yoksa (ya da satırı olup diskte yoksa) `404 NOT_FOUND`; geçersiz id `400 VALIDATION_ERROR`.
+- Arayüz bu uçları `<a href>` ile değil, token'lı istekle (`responseType: 'blob'`) çağırmalı; `Authorization` başlığı olmadan `401` döner.
+
 ## Katmanlar arası fonksiyonlar
 
 Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önce gruba haber verilir. `db` / `tx` parametresi `query(text, params)` metodu olan herhangi bir `pg` nesnesidir (`pool` ya da `pool.connect()` ile alınmış, transaction içindeki client).
