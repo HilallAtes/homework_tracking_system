@@ -1,0 +1,17 @@
+{
+  "name": "odev-takip-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Uçtan uca senaryolar (docs/is-bolumu.pdf §3.5). Çalışan docker compose yığınına karşı koşar.",
+  "scripts": {
+    "test": "playwright test",
+    "test:api": "playwright test --project=api",
+    "report": "playwright show-report"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@playwright/test": "~1.63.0"
+  }
+}
