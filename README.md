@@ -31,7 +31,10 @@ cp .env.example .env
 docker compose up --build
 ```
 
-API `http://localhost:3000/health` adresinde `{"status":"ok","db":"ok"}` dönmeli. Migration'lar ve seed, API başlarken otomatik çalışır.
+- Uygulama (Nginx: arayüz + `/api`): `http://localhost:8080`
+- API doğrudan: `http://localhost:3000/health` → `{"status":"ok","db":"ok"}`
+
+Migration'lar ve seed, API başlarken otomatik çalışır. Portlar `.env`'deki `WEB_PORT` / `API_PORT` ile değişir.
 
 API'yi Docker dışında geliştirmek için (veritabanı yine Docker'da):
 
@@ -72,6 +75,47 @@ Mimari, dosya hattı, bildirimler ve ortam değişkenleri: [docs/integration.md]
 | `npm test` / `npm run lint` | Testler (veritabanı açık olmalı) / ESLint |
 
 Migration dosyası `-- Up Migration` ve `-- Down Migration` bölümlerinden oluşur. Bir seed dosyası `module.exports = async (client) => { await client.query(...) }` biçimindedir.
+
+## Sunucuya yayına alma
+
+Gerekenler: Docker kurulu bir Linux sunucu (VPS / okul sunucusu), sunucuya yönlenmiş bir alan adı, açık 80 ve 443 portları.
+
+Yayın ortamında `docker-compose.prod.yml` devreye girer: Nginx 80/443'ü dinler ve HTTPS'e yönlendirir, API ve veritabanı dışarı açılmaz, konteynerler yeniden başlatılınca kendiliğinden kalkar.
+
+```bash
+git clone https://github.com/HilallAtes/homework_tracking_system.git /srv/odev-takip
+cd /srv/odev-takip
+cp .env.example .env
+# .env: POSTGRES_PASSWORD ve JWT_SECRET'i değiştirin, SERVER_NAME=odev.ornek.edu.tr ekleyin
+```
+
+İlk sertifika (80 portu boşken, bir kez):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm -p 80:80 certbot certonly --standalone -d odev.ornek.edu.tr -m eposta@ornek.edu.tr --agree-tos
+```
+
+Uygulamayı başlatma:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+Sertifika yenileme (crontab'a haftalık eklenebilir; Nginx yeni sertifikayı yeniden yüklemeyle alır):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm certbot renew --webroot -w /var/www/certbot && docker compose exec web nginx -s reload
+```
+
+### Yedekleme
+
+`scripts/backup.sh` veritabanı dökümünü (`pg_dump`) ve yüklenen dosyaları (`storage` volume'u, `tmp/` hariç) `backups/<tarih>/` altına alır, bütünlüğünü kontrol eder ve en yeni 7 yedeği tutar (`KEEP=14` ile değişir). Geri yükleme `scripts/restore.sh backups/<tarih>` ile yapılır (onay ister, mevcut verinin üzerine yazar).
+
+Yayın ortamında `COMPOSE` değişkeniyle prod dosyası da verilmeli; günlük yedek için crontab:
+
+```
+0 3 * * * cd /srv/odev-takip && COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml" scripts/backup.sh >> backups/backup.log 2>&1
+```
 
 ## Çalışma kuralları
 
