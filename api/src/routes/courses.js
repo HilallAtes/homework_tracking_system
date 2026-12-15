@@ -3,7 +3,8 @@ const express = require('express');
 const { z } = require('zod');
 const { pool } = require('../db');
 const { AppError } = require('../errors');
-const { authenticate, requireRole, requireCourseInstructor, validate } = require('../middleware');
+const { authenticate, requireRole, requireCourseInstructor, requireEnrollment, validate } = require('../middleware');
+const { getStudentAverage, getClassAverage, getStudentItems } = require('../services/average');
 const {
   formatAssignment,
   formatStudentAssignment,
@@ -279,6 +280,23 @@ router.get(
         enrolledAt: row.enrolled_at instanceof Date ? row.enrolled_at.toISOString() : row.enrolled_at,
       })),
     });
+  },
+);
+
+// Öğrencinin dinamik ortalaması; her istekte VIEW'den hesaplanır
+router.get(
+  '/:id/my-average',
+  authenticate,
+  requireEnrollment('course'),
+  validate({ params: idParamSchema }),
+  async (req, res) => {
+    const courseId = req.course.id;
+    const [average, classAverage, items] = await Promise.all([
+      getStudentAverage(pool, courseId, req.user.id),
+      getClassAverage(pool, courseId),
+      getStudentItems(pool, courseId, req.user.id),
+    ]);
+    res.status(200).json({ courseId, average, classAverage, items });
   },
 );
 
