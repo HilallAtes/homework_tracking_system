@@ -4,6 +4,8 @@ const authRoutes = require('./routes/auth');
 const timeRoutes = require('./routes/time');
 const adminRoutes = require('./routes/admin');
 const courseRoutes = require('./routes/courses');
+const submissionRoutes = require('./routes/submissions');
+const gradeRoutes = require('./routes/grades');
 const assignmentRoutes = require('./routes/assignments');
 const notificationRoutes = require('./notifications/routes');
 const errorHandler = require('./middleware/errorHandler');
@@ -28,6 +30,8 @@ app.use('/api/assignments', assignmentFilesRouter);
 app.use('/api/assignments', assignmentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', courseRoutes);
+app.use('/api/submissions', submissionRoutes);
+app.use('/api/grades', gradeRoutes);
 app.use('/api/notifications', notificationRoutes);
 
 app.use(errorHandler);
