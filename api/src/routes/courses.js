@@ -3,7 +3,14 @@ const express = require('express');
 const { z } = require('zod');
 const { pool } = require('../db');
 const { AppError } = require('../errors');
-const { authenticate, requireRole, validate } = require('../middleware');
+const { authenticate, requireRole, requireCourseInstructor, validate } = require('../middleware');
+const {
+  formatAssignment,
+  formatStudentAssignment,
+  STUDENT_ASSIGNMENT_SELECT,
+  createAssignmentSchema,
+  assertFuture,
+} = require('../services/assignments');
 
 const router = express.Router();
 
@@ -272,6 +279,56 @@ router.get(
         enrolledAt: row.enrolled_at instanceof Date ? row.enrolled_at.toISOString() : row.enrolled_at,
       })),
     });
+  },
+);
+
+// Ödev listesi: eğitmen taslaklar dahil hepsini, öğrenci yalnızca yayındakileri görür
+router.get('/:id/assignments', authenticate, validate({ params: idParamSchema }), async (req, res) => {
+  const courseId = req.params.id;
+  const { rows: [course] } = await pool.query('SELECT id, instructor_id FROM courses WHERE id = $1', [courseId]);
+  if (!course) throw new AppError(404, 'NOT_FOUND', 'Ders bulunamadı');
+
+  if (req.user.role === 'instructor' && course.instructor_id === req.user.id) {
+    const { rows } = await pool.query(
+      'SELECT * FROM assignments WHERE course_id = $1 ORDER BY due_at ASC, id ASC',
+      [courseId],
+    );
+    return res.status(200).json({ items: rows.map(formatAssignment) });
+  }
+
+  if (req.user.role !== 'student') throw new AppError(403, 'FORBIDDEN', 'Bu dersin ödevlerine erişim yetkiniz yok');
+  const { rowCount } = await pool.query(
+    'SELECT 1 FROM enrollments WHERE course_id = $1 AND student_id = $2',
+    [courseId, req.user.id],
+  );
+  if (rowCount === 0) throw new AppError(403, 'FORBIDDEN', 'Bu derse kayıtlı değilsiniz');
+
+  const { rows } = await pool.query(
+    `${STUDENT_ASSIGNMENT_SELECT} WHERE a.course_id = $1 AND a.is_published ORDER BY a.due_at ASC, a.id ASC`,
+    [courseId, req.user.id],
+  );
+  res.status(200).json({ items: rows.map(formatStudentAssignment) });
+});
+
+// Ödev taslak olarak oluşur; yayınlama ayrı uçtan yapılır
+router.post(
+  '/:id/assignments',
+  authenticate,
+  requireCourseInstructor('course'),
+  validate({ params: idParamSchema, body: createAssignmentSchema }),
+  async (req, res) => {
+    const b = req.body;
+    assertFuture(b.dueAt, 'dueAt');
+    const { rows: [row] } = await pool.query(
+      `INSERT INTO assignments (
+         course_id, title, description, due_at, weight, max_points, allowed_extensions,
+         max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       RETURNING *`,
+      [req.course.id, b.title, b.description, b.dueAt, b.weight, b.maxPoints, b.allowedExtensions,
+        b.maxFileSizeBytes, b.latePolicy, b.lateWindowHours, b.latePenaltyPercent, b.missingCountsAsZero],
+    );
+    res.status(201).json({ assignment: formatAssignment(row) });
   },
 );
 
