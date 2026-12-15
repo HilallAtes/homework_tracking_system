@@ -65,6 +65,8 @@ API her açılışta seed'i çalıştırır; hesaplar ve dersler her zaman aşa�
 
 Mimari, dosya hattı, bildirimler ve ortam değişkenleri: [docs/integration.md](docs/integration.md)
 
+Backend (şema diyagramı, deadline kilidi, dinamik ortalama, testler): [docs/backend.md](docs/backend.md)
+
 ### Migration ve seed
 
 | Komut (`api/` içinde) | Ne yapar |

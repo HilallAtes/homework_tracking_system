@@ -383,7 +383,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ödev de)
 
 ### `PATCH /api/assignments/:id` — dersin eğitmeni
 
-İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir.
+İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir. `dueAt` gönderilirse gelecekte olmalıdır. Geç teslim kuralları (`latePolicy`, `lateWindowHours`, `latePenaltyPercent`) mevcut ve gönderilen değerler **birleştirilerek** doğrulanır; örneğin `penalty` → `closed` için aynı istekte `lateWindowHours: 0` ve `latePenaltyPercent: 0` da gönderilmelidir. Gövde boşsa ödev değişmeden `200` ile döner.
 
 Yanıt `200`: `{ "assignment": Assignment }`
 
@@ -507,7 +507,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
 Not girer ya da günceller. Geç teslim cezası sunucuda hesaplanır; istemci göndermez. Öğrenciye `notify()` ile bildirim gider.
 
-İstek: `{ "points": 80 }` — `0 ≤ points ≤ maxPoints`, en fazla 2 ondalık
+İstek: `{ "points": 80 }` — `0 ≤ points ≤ maxPoints`, en fazla 2 ondalık. Puan sınırı aşılırsa `400 VALIDATION_ERROR` (`details[].path = "points"`). Ceza `ROUND(points × latePenaltyPercent / 100, 2)` ile hesaplanır; puanlar JSON'da `number` döner. Ceza notlama anında sabitlenir, ödevin politikası sonradan değişirse mevcut notlar yeniden hesaplanmaz.
 
 Yanıt `201` (ilk not) veya `200` (güncelleme):
 
@@ -612,9 +612,10 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 }
 ```
 
-- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `submissionRate = submittedCount / studentCount`
+- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `submissionRate = submittedCount / studentCount` (2 ondalığa yuvarlanır, `studentCount` 0 ise `0`)
 - `gradeDistribution`: öğrenci ortalamalarının 10'luk aralıklara dağılımı; her zaman 10 aralık döner (`[0,10)`, …, `[90,100]`), boşların `count` değeri `0`'dır. Ortalaması `null` olan öğrenci sayılmaz
-- `missingSubmissions`: yalnızca teslim tarihi (ek süre dahil) geçmiş ödevler için teslim etmeyenler
+- `missingSubmissions`: yalnızca teslim tarihi (ek süre dahil, sunucu saatine göre) geçmiş ödevler için teslim etmeyenler; teslim etmeyeni olmayan ödev listeye girmez
+- `classAverage`: ortalaması `null` olmayan öğrencilerin (2 ondalığa yuvarlanmış) ortalamalarının ortalaması; öğrenci yoksa `null`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
@@ -624,6 +625,7 @@ Yanıt `200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: att
 
 - Excel'de Türkçe karakterler bozulmasın diye dosya UTF-8 BOM ile başlar
 - Ayırıcı `;`, ondalık ayırıcı `,` (Türkçe Excel ayarı)
+- Hücrelerde `;`, `"` ya da satır sonu varsa hücre tırnaklanır (`"` → `""`); metin hücresi `=`, `+`, `-`, `@` ile başlıyorsa başına `'` konur (CSV/formül enjeksiyonuna karşı). Satır sonu `\r\n`'dir.
 - Satır başına bir öğrenci, ada göre sıralı. Sütunlar: `Ad Soyad;E-posta;<her yayındaki ödevin başlığı>;Ortalama`. Ödev hücresinde `finalPoints`; notlanmamışsa boş
 
 ```text
