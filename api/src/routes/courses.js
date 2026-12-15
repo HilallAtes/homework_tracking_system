@@ -3,7 +3,8 @@ const express = require('express');
 const { z } = require('zod');
 const { pool } = require('../db');
 const { AppError } = require('../errors');
-const { authenticate, requireRole, requireEnrollment, validate } = require('../middleware');
+const { authenticate, requireRole, requireCourseInstructor, requireEnrollment, validate } = require('../middleware');
+const { getCourseStats, buildGradebookCsv } = require('../services/reports');
 const { getStudentAverage, getClassAverage, getStudentItems } = require('../services/average');
 
 const router = express.Router();
@@ -290,6 +291,33 @@ router.get(
       getStudentItems(pool, courseId, req.user.id),
     ]);
     res.status(200).json({ courseId, average, classAverage, items });
+  },
+);
+
+// Ders istatistikleri: yalnızca dersin eğitmeni
+router.get(
+  '/:id/stats',
+  authenticate,
+  requireCourseInstructor('course'),
+  validate({ params: idParamSchema }),
+  async (req, res) => {
+    res.status(200).json(await getCourseStats(pool, req.course.id));
+  },
+);
+
+// Not çizelgesi CSV (Türkçe Excel: UTF-8 BOM, ';' ayırıcı, ',' ondalık)
+router.get(
+  '/:id/gradebook.csv',
+  authenticate,
+  requireCourseInstructor('course'),
+  validate({ params: idParamSchema }),
+  async (req, res) => {
+    const csv = await buildGradebookCsv(pool, req.course.id);
+    const safeCode = String(req.course.code).replace(/[^A-Za-z0-9._-]/g, '_');
+    res.status(200)
+      .set('Content-Type', 'text/csv; charset=utf-8')
+      .set('Content-Disposition', `attachment; filename="${safeCode}-not-cizelgesi.csv"`)
+      .send(csv);
   },
 );
 
