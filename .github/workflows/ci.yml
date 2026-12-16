@@ -77,7 +77,7 @@ jobs:
         run: docker compose logs
 
   e2e:
-    # Uçtan uca senaryolar (#31): tüm yığın Docker'da, testler Nginx üzerinden
+    # Uçtan uca senaryolar (#31): tüm yığın Docker'da (derlenmiş web/ dahil), testler Nginx üzerinden
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -92,7 +92,9 @@ jobs:
       - run: cp ../.env.example ../.env
       - run: docker compose -f ../docker-compose.yml up -d --build --wait
       - run: npm ci
-      - run: npm run test:api
+      - run: npx playwright install --with-deps chromium
+      # api + ui projeleri: API/Nginx senaryoları ve derlenmiş arayüz üzerinden yükleme senaryoları
+      - run: npm test
       - if: failure()
         run: docker compose -f ../docker-compose.yml logs
       - if: always()

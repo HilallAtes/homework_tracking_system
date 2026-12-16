@@ -145,8 +145,8 @@ flowchart LR
 | Katman | Araç | Nerede | CI job'ı |
 |---|---|---|---|
 | API | Jest + Supertest, gerçek PostgreSQL | `api/test/` | `api` |
-| Arayüz | Vitest | `web/` (#2 sonrası) | `web` |
+| Arayüz | Vitest | `web/src/test/` | `web` |
 | Kurulum | `docker compose up --wait` + curl | `.github/workflows/ci.yml` | `docker` |
-| Uçtan uca | Playwright (Nginx üzerinden) | `e2e/` | `e2e` |
+| Uçtan uca | Playwright (Nginx üzerinden; `api` ve `ui` projeleri) | `e2e/` | `e2e` |
 
 API testleri migration'ları uygulanmış bir veritabanı bekler. Test dosyaları kendi verilerini oluşturup siler (e-posta alanı ya da ders koduyla ayrılır).
