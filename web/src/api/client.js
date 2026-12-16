@@ -1,0 +1,161 @@
+// API istemcisi — tüm uçlar docs/api.md sözleşmesine göre.
+// Yanıtlar sözleşmedeki biçimde döner; sayfalar alanları doğrudan kullanır.
+import axios from 'axios';
+
+export const TOKEN_KEY = 'hts_token';
+export const USER_KEY = 'hts_user';
+
+/* ---------- Toast yardımcıları ---------- */
+export const toast = (type, message) =>
+  window.dispatchEvent(new CustomEvent('app:toast', { detail: { type, message } }));
+
+/* ---------- Hata mesajları ----------
+ * Sunucu her hatada { error: { code, message, details } } döner (docs/api.md "Hata kodları").
+ * message Türkçedir ve doğrudan gösterilebilir; birkaç kodu arayüzde daha açıklayıcı yazıyoruz.
+ */
+const CODE_MESSAGES = {
+  DEADLINE_PASSED: 'Teslim süresi doldu. Bu ödeve artık dosya yüklenemez.',
+  FORBIDDEN: 'Bu işlem için yetkiniz yok.',
+  UNAUTHORIZED: 'Oturumunuzun süresi doldu, lütfen tekrar giriş yapın.',
+};
+
+export const getErrorCode = (error) => error?.response?.data?.error?.code || null;
+
+export const getErrorDetails = (error) => error?.response?.data?.error?.details || [];
+
+export function getErrorMessage(error, fallback = 'Beklenmeyen bir hata oluştu.') {
+  if (!error) return fallback;
+  if (axios.isCancel?.(error) || error.code === 'ERR_CANCELED') return 'İşlem iptal edildi.';
+  const apiError = error.response?.data?.error;
+  if (apiError) return CODE_MESSAGES[apiError.code] || apiError.message || fallback;
+  if (error.response?.status === 413) return 'Dosya çok büyük (413).';
+  if (error.response) return `Sunucu hatası (${error.response.status}).`;
+  if (error.request) return 'Sunucuya ulaşılamıyor. Backend çalışıyor mu?';
+  return error.message || fallback;
+}
+
+/* ---------- Axios örneği ---------- */
+const api = axios.create({
+  baseURL: import.meta.env.VITE_API_URL || '/api',
+  timeout: 15000,
+});
+
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const url = error.config?.url || '';
+    // Token geçersiz/süresi dolmuş: oturumu kapat (giriş denemesinin 401'i hariç)
+    if (error.response?.status === 401 && !url.startsWith('/auth/login')) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      window.dispatchEvent(new Event('auth:logout'));
+    }
+    return Promise.reject(error);
+  },
+);
+
+const data = (promise) => promise.then((r) => r.data);
+
+/* ---------- Dosya indirme (Authorization başlığı gerektiği için blob ile) ---------- */
+function fileNameFrom(headers, fallback) {
+  const cd = headers?.['content-disposition'] || '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (star) return decodeURIComponent(star[1]);
+  const plain = /filename="?([^";]+)"?/i.exec(cd);
+  return plain ? plain[1] : fallback;
+}
+
+export async function downloadFile(path, fallbackName = 'dosya') {
+  const res = await api.get(path, { responseType: 'blob' });
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileNameFrom(res.headers, fallbackName);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ---------- Uçlar ---------- */
+export const services = {
+  // Kimlik
+  login: (email, password) => data(api.post('/auth/login', { email, password })),
+  register: (payload) => data(api.post('/auth/register', payload)),
+  me: () => data(api.get('/auth/me')),
+  getServerTime: () => data(api.get('/time')),
+
+  // Admin
+  getUsers: (params) => data(api.get('/admin/users', { params })),
+  setUserRole: (id, role) => data(api.patch(`/admin/users/${id}/role`, { role })),
+  setUserStatus: (id, isActive) => data(api.patch(`/admin/users/${id}/status`, { isActive })),
+
+  // Dersler
+  getCourses: () => data(api.get('/courses')),
+  getCourse: (id) => data(api.get(`/courses/${id}`)),
+  createCourse: (payload) => data(api.post('/courses', payload)),
+  joinCourse: (joinCode) => data(api.post('/courses/join', { joinCode })),
+  getCourseStudents: (id) => data(api.get(`/courses/${id}/students`)),
+
+  // Ödevler
+  getCourseAssignments: (courseId) => data(api.get(`/courses/${courseId}/assignments`)),
+  createAssignment: (courseId, payload) => data(api.post(`/courses/${courseId}/assignments`, payload)),
+  getAssignment: (id) => data(api.get(`/assignments/${id}`)),
+  updateAssignment: (id, payload) => data(api.patch(`/assignments/${id}`, payload)),
+  deleteAssignment: (id) => api.delete(`/assignments/${id}`),
+  publishAssignment: (id) => data(api.post(`/assignments/${id}/publish`)),
+  uploadAssignmentFile: (id, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return data(api.post(`/assignments/${id}/files`, form, { timeout: 0 }));
+  },
+  setExtension: (assignmentId, studentId, newDueAt) =>
+    data(api.post(`/assignments/${assignmentId}/extensions`, { studentId, newDueAt })),
+
+  // Teslimler
+  submitAssignment: (id, file, { onProgress, signal } = {}) => {
+    const form = new FormData();
+    form.append('file', file);
+    return data(
+      api.post(`/assignments/${id}/submissions`, form, {
+        timeout: 0,
+        signal,
+        onUploadProgress: (e) => {
+          const total = e.total || file.size || 1;
+          onProgress?.(Math.min(100, Math.round((e.loaded * 100) / total)));
+        },
+      }),
+    );
+  },
+  getAssignmentSubmissions: (id, filter = 'all') =>
+    data(api.get(`/assignments/${id}/submissions`, { params: { filter } })),
+  getMySubmissions: (id) => data(api.get(`/assignments/${id}/my-submissions`)),
+
+  // Notlar ve geri bildirim
+  gradeSubmission: (submissionId, points) => data(api.put(`/submissions/${submissionId}/grade`, { points })),
+  getFeedback: (gradeId) => data(api.get(`/grades/${gradeId}/feedback`)),
+  addFeedback: (gradeId, body) => data(api.post(`/grades/${gradeId}/feedback`, { body })),
+
+  // Raporlar
+  getMyAverage: (courseId) => data(api.get(`/courses/${courseId}/my-average`)),
+  getCourseStats: (courseId) => data(api.get(`/courses/${courseId}/stats`)),
+  downloadGradebook: (courseId, code) =>
+    downloadFile(`/courses/${courseId}/gradebook.csv`, `${code}-not-cizelgesi.csv`),
+
+  // Dosyalar
+  downloadAssignmentFile: (fileId, name) => downloadFile(`/files/assignments/${fileId}`, name),
+  downloadSubmissionFile: (fileId, name) => downloadFile(`/files/submissions/${fileId}`, name),
+
+  // Bildirimler
+  getNotifications: (params) => data(api.get('/notifications', { params })),
+  markNotificationRead: (id) => data(api.patch(`/notifications/${id}/read`)),
+  markAllNotificationsRead: () => data(api.patch('/notifications/read-all')),
+};
+
+export default api;
