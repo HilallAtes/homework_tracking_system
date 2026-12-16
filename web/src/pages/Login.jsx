@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { GraduationCap, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getErrorMessage } from '../api/client';
-import { DEMO_ACCOUNTS } from '../api/mockData';
 
 export default function Login() {
   const { login } = useAuth();
@@ -35,9 +34,11 @@ export default function Login() {
           <p className="text-sm text-slate-500">Hesabınıza giriş yapın</p>
         </div>
 
-        <form onSubmit={submit} className="card space-y-4">
+        <form onSubmit={submit} className="card space-y-4" data-testid="login-form">
           <div>
-            <label className="label" htmlFor="email">E-posta</label>
+            <label className="label" htmlFor="email">
+              E-posta
+            </label>
             <input
               id="email"
               type="email"
@@ -46,11 +47,14 @@ export default function Login() {
               className="input"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
-              placeholder="ornek@okul.edu"
+              placeholder="ornek@ogr.edu.tr"
+              data-testid="login-email"
             />
           </div>
           <div>
-            <label className="label" htmlFor="password">Şifre</label>
+            <label className="label" htmlFor="password">
+              Şifre
+            </label>
             <input
               id="password"
               type="password"
@@ -60,12 +64,17 @@ export default function Login() {
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               placeholder="••••••••"
+              data-testid="login-password"
             />
           </div>
 
-          {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          {error && (
+            <p role="alert" data-testid="form-error" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </p>
+          )}
 
-          <button type="submit" disabled={loading} className="btn btn-primary w-full">
+          <button type="submit" disabled={loading} className="btn btn-primary w-full" data-testid="login-submit">
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             Giriş Yap
           </button>
@@ -77,22 +86,6 @@ export default function Login() {
             </Link>
           </p>
         </form>
-
-        <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-white/70 p-4">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Demo hesapları (tıklayıp doldurun)</p>
-          <div className="flex flex-wrap gap-2">
-            {DEMO_ACCOUNTS.map((a) => (
-              <button
-                key={a.email}
-                type="button"
-                className="btn btn-secondary !px-3 !py-1 text-xs"
-                onClick={() => setForm({ email: a.email, password: a.password })}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     </div>
   );

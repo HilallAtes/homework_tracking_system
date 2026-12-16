@@ -1,13 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { services } from '../api/client';
+import { services, TOKEN_KEY, USER_KEY } from '../api/client';
 
-const TOKEN_KEY = 'hts_token';
-const USER_KEY = 'hts_user';
-
-export const ROLE_LABELS = { student: 'Öğrenci', teacher: 'Eğitmen', admin: 'Yönetici' };
+export { ROLE_LABELS } from '../lib/format';
 
 export const homeFor = (role) =>
-  role === 'admin' ? '/admin/users' : role === 'teacher' ? '/dashboard' : '/courses';
+  role === 'admin' ? '/admin/users' : role === 'instructor' ? '/dashboard' : '/courses';
 
 const AuthContext = createContext(null);
 
@@ -45,11 +42,11 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(
     async (email, password) => {
-      const result = await services.login({ email, password });
+      const result = await services.login(email, password);
       persist(result);
       return result.user;
     },
-    [persist]
+    [persist],
   );
 
   const register = useCallback(
@@ -58,8 +55,20 @@ export function AuthProvider({ children }) {
       persist(result);
       return result.user;
     },
-    [persist]
+    [persist],
   );
+
+  // Sayfa açılınca kullanıcıyı sunucudan tazele (rol değişikliği / pasifleştirme hemen yansısın)
+  useEffect(() => {
+    if (!token) return;
+    services
+      .me()
+      .then(({ user: u }) => {
+        localStorage.setItem(USER_KEY, JSON.stringify(u));
+        setUser(u);
+      })
+      .catch(() => {}); // 401 ise client.js zaten oturumu kapatır
+  }, [token]);
 
   // client.js 401 aldığında bu olayı yayınlar → ProtectedRoute /login'e yönlendirir
   useEffect(() => {
@@ -79,7 +88,7 @@ export function AuthProvider({ children }) {
       logout,
       hasRole: (...roles) => Boolean(user && roles.includes(user.role)),
     }),
-    [user, token, login, register, logout]
+    [user, token, login, register, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

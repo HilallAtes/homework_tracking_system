@@ -9,6 +9,8 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import AdminUsers from './pages/AdminUsers';
 import Courses from './pages/Courses';
+import CourseDetail from './pages/CourseDetail';
+import Notifications from './pages/Notifications';
 import AssignmentDetail from './pages/AssignmentDetail';
 import TeacherGrading from './pages/TeacherGrading';
 import TeacherDashboard from './pages/TeacherDashboard';
@@ -34,6 +36,7 @@ function Toaster() {
         <div
           key={t.id}
           role="status"
+          data-testid={`toast-${t.type}`}
           className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-sm shadow-lg ${
             t.type === 'error'
               ? 'border-red-200 bg-red-50 text-red-700'
@@ -46,11 +49,7 @@ function Toaster() {
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           )}
           <span className="flex-1">{t.message}</span>
-          <button
-            type="button"
-            onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}
-            aria-label="Kapat"
-          >
+          <button type="button" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))} aria-label="Kapat">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -101,13 +100,35 @@ export default function App() {
       <AuthProvider>
         <Toaster />
         <Routes>
-          <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
-          <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
+          <Route
+            path="/login"
+            element={
+              <GuestOnly>
+                <Login />
+              </GuestOnly>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <GuestOnly>
+                <Register />
+              </GuestOnly>
+            }
+          />
 
           {/* Giriş gerektiren alan */}
-          <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
+          <Route
+            element={
+              <ProtectedRoute>
+                <AppLayout />
+              </ProtectedRoute>
+            }
+          >
             {/* Tüm roller */}
             <Route path="/courses" element={<Courses />} />
+            <Route path="/courses/:id" element={<CourseDetail />} />
+            <Route path="/notifications" element={<Notifications />} />
 
             {/* Sadece öğrenci */}
             <Route element={<ProtectedRoute roles={['student']} />}>
@@ -116,7 +137,7 @@ export default function App() {
             </Route>
 
             {/* Sadece eğitmen */}
-            <Route element={<ProtectedRoute roles={['teacher']} />}>
+            <Route element={<ProtectedRoute roles={['instructor']} />}>
               <Route path="/dashboard" element={<TeacherDashboard />} />
               <Route path="/grading" element={<TeacherGrading />} />
               <Route path="/grading/:assignmentId" element={<TeacherGrading />} />

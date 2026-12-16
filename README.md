@@ -67,6 +67,8 @@ Mimari, dosya hattı, bildirimler ve ortam değişkenleri: [docs/integration.md]
 
 Backend (şema diyagramı, deadline kilidi, dinamik ortalama, testler): [docs/backend.md](docs/backend.md)
 
+Frontend (ekranlar, rol bazlı rotalar, geliştirme ve testler, ekran görüntüleri): [docs/frontend.md](docs/frontend.md)
+
 ### Migration ve seed
 
 | Komut (`api/` içinde) | Ne yapar |

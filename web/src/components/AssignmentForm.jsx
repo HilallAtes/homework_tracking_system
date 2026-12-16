@@ -1,0 +1,257 @@
+import { useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { getErrorDetails, getErrorMessage } from '../api/client';
+import { bytesToMB, mbToBytes, toLocalInput } from '../lib/format';
+
+const EXTENSIONS = ['pdf', 'docx', 'zip', 'pptx', 'txt', 'png', 'jpg'];
+
+const fromAssignment = (a) => ({
+  title: a?.title ?? '',
+  description: a?.description ?? '',
+  dueAt: toLocalInput(a?.dueAt ?? Date.now() + 7 * 24 * 3600e3),
+  weight: a?.weight ?? 20,
+  maxPoints: a?.maxPoints ?? 100,
+  allowedExtensions: a?.allowedExtensions ?? ['pdf'],
+  maxSizeMB: a ? bytesToMB(a.maxFileSizeBytes) : 10,
+  latePolicy: a?.latePolicy ?? 'closed',
+  lateWindowHours: a?.lateWindowHours || 24,
+  latePenaltyPercent: a?.latePenaltyPercent || 10,
+  missingCountsAsZero: a?.missingCountsAsZero ?? true,
+});
+
+// Form durumu → POST/PATCH gövdesi (docs/api.md Assignment alanları)
+export function toPayload(f) {
+  const penalty = f.latePolicy === 'penalty';
+  return {
+    title: f.title.trim(),
+    description: f.description,
+    dueAt: new Date(f.dueAt).toISOString(),
+    weight: Number(f.weight),
+    maxPoints: Number(f.maxPoints),
+    allowedExtensions: f.allowedExtensions,
+    maxFileSizeBytes: mbToBytes(f.maxSizeMB),
+    latePolicy: f.latePolicy,
+    lateWindowHours: penalty ? Number(f.lateWindowHours) : 0,
+    latePenaltyPercent: penalty ? Number(f.latePenaltyPercent) : 0,
+    missingCountsAsZero: f.missingCountsAsZero,
+  };
+}
+
+/* Ödev oluşturma/düzenleme formu (#14). onSubmit(payload) → Promise */
+export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabel = 'Kaydet' }) {
+  const [f, setF] = useState(() => fromAssignment(initial));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const set = (key) => (e) => setF({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const toggleExt = (ext) =>
+    setF((cur) => ({
+      ...cur,
+      allowedExtensions: cur.allowedExtensions.includes(ext)
+        ? cur.allowedExtensions.filter((x) => x !== ext)
+        : [...cur.allowedExtensions, ext],
+    }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setFieldErrors({});
+    if (f.allowedExtensions.length === 0) return setError('En az bir dosya türü seçin.');
+    if (Number(f.maxSizeMB) <= 0 || Number(f.maxSizeMB) > 50) return setError('Dosya boyutu 0–50 MB arasında olmalı.');
+    setBusy(true);
+    try {
+      await onSubmit(toPayload(f));
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setFieldErrors(Object.fromEntries(getErrorDetails(err).map((d) => [d.path, d.message])));
+      setBusy(false);
+    }
+  };
+
+  const FieldError = ({ name }) =>
+    fieldErrors[name] ? <p className="mt-1 text-xs text-red-600">{fieldErrors[name]}</p> : null;
+
+  return (
+    <form
+      onSubmit={submit}
+      className="grid gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4 md:grid-cols-2"
+      data-testid="assignment-form"
+    >
+      <div>
+        <label className="label" htmlFor="atitle">
+          Başlık
+        </label>
+        <input
+          id="atitle"
+          required
+          maxLength={200}
+          className="input"
+          value={f.title}
+          onChange={set('title')}
+          data-testid="assignment-title-input"
+        />
+        <FieldError name="title" />
+      </div>
+      <div>
+        <label className="label" htmlFor="adue">
+          Son teslim
+        </label>
+        <input
+          id="adue"
+          type="datetime-local"
+          required
+          className="input"
+          value={f.dueAt}
+          onChange={set('dueAt')}
+          data-testid="assignment-due-input"
+        />
+        <FieldError name="dueAt" />
+      </div>
+      <div className="md:col-span-2">
+        <label className="label" htmlFor="adesc">
+          Açıklama
+        </label>
+        <textarea id="adesc" rows={3} className="input" value={f.description} onChange={set('description')} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label" htmlFor="aweight">
+            Ağırlık
+          </label>
+          <input
+            id="aweight"
+            type="number"
+            min="1"
+            required
+            className="input"
+            value={f.weight}
+            onChange={set('weight')}
+          />
+          <FieldError name="weight" />
+        </div>
+        <div>
+          <label className="label" htmlFor="amaxp">
+            Azami puan
+          </label>
+          <input
+            id="amaxp"
+            type="number"
+            min="1"
+            required
+            className="input"
+            value={f.maxPoints}
+            onChange={set('maxPoints')}
+          />
+          <FieldError name="maxPoints" />
+        </div>
+      </div>
+      <div>
+        <label className="label" htmlFor="amax">
+          Maksimum dosya boyutu (MB)
+        </label>
+        <input
+          id="amax"
+          type="number"
+          min="0.1"
+          max="50"
+          step="0.1"
+          required
+          className="input"
+          value={f.maxSizeMB}
+          onChange={set('maxSizeMB')}
+        />
+        <FieldError name="maxFileSizeBytes" />
+      </div>
+      <div className="md:col-span-2">
+        <span className="label">İzin verilen dosya türleri</span>
+        <div className="flex flex-wrap gap-2">
+          {EXTENSIONS.map((ext) => (
+            <label
+              key={ext}
+              className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium ${
+                f.allowedExtensions.includes(ext)
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                  : 'border-slate-300 bg-white text-slate-600'
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="hidden"
+                checked={f.allowedExtensions.includes(ext)}
+                onChange={() => toggleExt(ext)}
+              />
+              .{ext}
+            </label>
+          ))}
+        </div>
+      </div>
+      <div>
+        <label className="label" htmlFor="apolicy">
+          Süre geçince
+        </label>
+        <select id="apolicy" className="input" value={f.latePolicy} onChange={set('latePolicy')}>
+          <option value="closed">Teslim kapanır</option>
+          <option value="penalty">Cezalı geç teslim kabul edilir</option>
+        </select>
+      </div>
+      {f.latePolicy === 'penalty' ? (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label" htmlFor="awindow">
+              Geç teslim penceresi (saat)
+            </label>
+            <input
+              id="awindow"
+              type="number"
+              min="1"
+              required
+              className="input"
+              value={f.lateWindowHours}
+              onChange={set('lateWindowHours')}
+            />
+            <FieldError name="lateWindowHours" />
+          </div>
+          <div>
+            <label className="label" htmlFor="apenalty">
+              Ceza (%)
+            </label>
+            <input
+              id="apenalty"
+              type="number"
+              min="0"
+              max="100"
+              required
+              className="input"
+              value={f.latePenaltyPercent}
+              onChange={set('latePenaltyPercent')}
+            />
+            <FieldError name="latePenaltyPercent" />
+          </div>
+        </div>
+      ) : (
+        <div />
+      )}
+      <label className="flex items-center gap-2 text-sm md:col-span-2">
+        <input type="checkbox" checked={f.missingCountsAsZero} onChange={set('missingCountsAsZero')} />
+        Teslim edilmeyen ödev ortalamada 0 sayılsın
+      </label>
+
+      {error && (
+        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 md:col-span-2">
+          {error}
+        </p>
+      )}
+
+      <div className="flex justify-end gap-2 md:col-span-2">
+        <button type="button" className="btn btn-secondary" onClick={onCancel}>
+          Vazgeç
+        </button>
+        <button className="btn btn-primary" disabled={busy} data-testid="assignment-submit">
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          {submitLabel}
+        </button>
+      </div>
+    </form>
+  );
+}

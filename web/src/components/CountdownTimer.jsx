@@ -7,10 +7,16 @@ const fmt = (ms) => new Date(ms).toLocaleString('tr-TR', { dateStyle: 'medium', 
 /**
  * deadline       : ödevin genel son teslim tarihi (ISO)
  * extensionUntil : bu öğrenciye özel ek süre (ISO | null)
- * serverOffset   : sunucuZamanı - istemciZamanı (ms) → saat farkı manipülasyonunu engeller
+ * serverOffset   : GET /api/time "now" − istemci saati (ms); sayaç sunucu saatine göre işler
  * onStatusChange : (expired:boolean) => void — süre bitince true döner (yükleme kilidi için)
  */
-export default function CountdownTimer({ deadline, extensionUntil = null, serverOffset = 0, onStatusChange }) {
+export default function CountdownTimer({
+  deadline,
+  extensionUntil = null,
+  serverOffset = 0,
+  onStatusChange,
+  extensionLabel = 'Eğitmeniniz size ek süre tanımladı.',
+}) {
   const deadlineMs = new Date(deadline).getTime();
   const extMs = extensionUntil ? new Date(extensionUntil).getTime() : 0;
   const targetMs = Math.max(deadlineMs, extMs);
@@ -35,7 +41,10 @@ export default function CountdownTimer({ deadline, extensionUntil = null, server
 
   if (expired) {
     return (
-      <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-red-700">
+      <div
+        className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-red-700"
+        data-testid="countdown-expired"
+      >
         <Lock className="mt-0.5 h-5 w-5 shrink-0" />
         <div>
           <p className="font-semibold">Teslim Süresi Doldu</p>
@@ -57,11 +66,11 @@ export default function CountdownTimer({ deadline, extensionUntil = null, server
     remaining < 3600e3
       ? 'border-red-200 bg-red-50 text-red-700'
       : remaining < 24 * 3600e3
-      ? 'border-amber-200 bg-amber-50 text-amber-700'
-      : 'border-emerald-200 bg-emerald-50 text-emerald-700';
+        ? 'border-amber-200 bg-amber-50 text-amber-700'
+        : 'border-emerald-200 bg-emerald-50 text-emerald-700';
 
   return (
-    <div className={`rounded-xl border p-4 ${tone}`}>
+    <div className={`rounded-xl border p-4 ${tone}`} data-testid="countdown">
       <div className="mb-3 flex items-center gap-2 text-sm font-medium">
         <Clock className="h-4 w-4" />
         Kalan süre — son teslim: {fmt(targetMs)}
@@ -69,15 +78,15 @@ export default function CountdownTimer({ deadline, extensionUntil = null, server
       <div className="grid grid-cols-4 gap-2 text-center">
         {parts.map((p) => (
           <div key={p.label} className="rounded-lg bg-white/70 py-2">
-            <div className="text-2xl font-bold tabular-nums">{pad(p.value)}</div>
-            <div className="text-xs uppercase tracking-wide opacity-80">{p.label}</div>
+            <div className="text-xl font-bold tabular-nums sm:text-2xl">{pad(p.value)}</div>
+            <div className="text-[10px] uppercase tracking-wide opacity-80 sm:text-xs">{p.label}</div>
           </div>
         ))}
       </div>
       {extensionInUse && (
         <p className="mt-3 flex items-center gap-2 text-sm">
           <TimerReset className="h-4 w-4" />
-          Eğitmeniniz size ek süre tanımladı.
+          {extensionLabel}
         </p>
       )}
     </div>

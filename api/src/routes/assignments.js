@@ -3,7 +3,9 @@
 const express = require('express');
 const { pool } = require('../db');
 const { AppError } = require('../errors');
-const { authenticate, requireCourseInstructor, validate } = require('../middleware');
+const { z } = require('zod');
+const { authenticate, requireCourseInstructor, requireEnrollment, validate } = require('../middleware');
+const { formatGrade } = require('../services/grades');
 const { formatFile } = require('../files');
 const { notify } = require('../notifications/notify');
 const {
@@ -190,6 +192,111 @@ router.post(
         newDueAt: row.new_due_at.toISOString(),
         createdAt: row.created_at.toISOString(),
       },
+    });
+  },
+);
+
+// Teslim listeleri (#21): eğitmen için öğrenci başına son sürüm, öğrenci için kendi sürümleri.
+const iso = (d) => (d instanceof Date ? d.toISOString() : d);
+
+// Not sütunları grade_* önekiyle gelir; formatGrade'e uygun satıra çevrilir
+function gradeFromRow(r) {
+  if (r.grade_id == null) return null;
+  return formatGrade({
+    id: r.grade_id,
+    submission_id: r.submission_id,
+    points: r.grade_points,
+    late_penalty_applied: r.grade_late_penalty_applied,
+    graded_by: r.grade_graded_by,
+    graded_by_name: r.grade_graded_by_name,
+    graded_at: r.grade_graded_at,
+    updated_at: r.grade_updated_at,
+  });
+}
+
+function submissionFromRow(r) {
+  return {
+    id: r.submission_id,
+    version: r.version,
+    isLate: r.is_late,
+    submittedAt: iso(r.submitted_at),
+    file: r.file_id == null ? null : { id: r.file_id, originalName: r.original_name, sizeBytes: r.size_bytes },
+  };
+}
+
+const GRADE_COLUMNS = `
+  g.id AS grade_id, g.points AS grade_points, g.late_penalty_applied AS grade_late_penalty_applied,
+  g.graded_by AS grade_graded_by, gu.full_name AS grade_graded_by_name,
+  g.graded_at AS grade_graded_at, g.updated_at AS grade_updated_at
+`;
+
+const submissionsQuerySchema = z.object({
+  filter: z.enum(['ungraded', 'late', 'all']).default('all'),
+});
+
+router.get(
+  '/:id/submissions',
+  authenticate,
+  requireCourseInstructor('assignment'),
+  validate({ params: idParamSchema, query: submissionsQuerySchema }),
+  async (req, res) => {
+    const filter = req.query.filter || 'all';
+    const { rows } = await pool.query(
+      `SELECT u.id AS student_id, u.full_name, u.email,
+              e.new_due_at,
+              s.id AS submission_id, s.version, s.is_late, s.submitted_at,
+              f.id AS file_id, f.original_name, f.size_bytes,
+              ${GRADE_COLUMNS}
+         FROM enrollments en
+         JOIN users u ON u.id = en.student_id
+         LEFT JOIN extensions e ON e.assignment_id = $1 AND e.student_id = u.id
+         LEFT JOIN LATERAL (
+           SELECT * FROM submissions
+            WHERE assignment_id = $1 AND student_id = u.id
+            ORDER BY version DESC LIMIT 1
+         ) s ON TRUE
+         LEFT JOIN submission_files f ON f.submission_id = s.id
+         LEFT JOIN grades g ON g.submission_id = s.id
+         LEFT JOIN users gu ON gu.id = g.graded_by
+        WHERE en.course_id = $2
+        ORDER BY u.full_name, u.id`,
+      [req.assignment.id, req.assignment.course_id],
+    );
+
+    let items = rows.map((r) => ({
+      student: { id: r.student_id, fullName: r.full_name, email: r.email },
+      status: r.submission_id == null ? 'missing' : r.is_late ? 'late' : 'submitted',
+      extension: r.new_due_at ? { newDueAt: iso(r.new_due_at) } : null,
+      latestSubmission: r.submission_id == null ? null : submissionFromRow(r),
+      grade: gradeFromRow(r),
+    }));
+    if (filter === 'ungraded') items = items.filter((i) => i.latestSubmission && !i.grade);
+    if (filter === 'late') items = items.filter((i) => i.status === 'late');
+
+    res.status(200).json({ items });
+  },
+);
+
+router.get(
+  '/:id/my-submissions',
+  authenticate,
+  requireEnrollment('assignment'),
+  validate({ params: idParamSchema }),
+  async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT s.id AS submission_id, s.version, s.is_late, s.submitted_at,
+              f.id AS file_id, f.original_name, f.size_bytes,
+              ${GRADE_COLUMNS}
+         FROM submissions s
+         LEFT JOIN submission_files f ON f.submission_id = s.id
+         LEFT JOIN grades g ON g.submission_id = s.id
+         LEFT JOIN users gu ON gu.id = g.graded_by
+        WHERE s.assignment_id = $1 AND s.student_id = $2
+        ORDER BY s.version DESC`,
+      [req.assignment.id, req.user.id],
+    );
+    res.status(200).json({
+      items: rows.map((r) => ({ ...submissionFromRow(r), grade: gradeFromRow(r) })),
     });
   },
 );
