@@ -140,13 +140,16 @@ gh pr create --base main
 Ayrıntı her issue'da ve kapatan PR'da. Zorunlu şartların her biri en az iki kişinin işiyle gösterilir.
 
 **Orkan Tuncer Atik — Frontend** (`web/`, `frontend` etiketi)
+- Vite + React iskeleti, router ve rol bazlı uygulama kabuğu (#2)
 - Ortak bileşenler ve mock API katmanı, Axios istemcisi (#3)
 - Giriş/kayıt ekranları, AuthContext ve korumalı rotalar (#8)
 - Ders ekranları ve admin kullanıcı yönetimi (#9)
 - Ödev oluşturma/düzenleme formu (#14)
-- Ödev detayı: geri sayım ve dosya yükleme bileşeni (#15, zorunlu şart 1 ve 2'nin arayüzü)
+- Ödev detayı: sunucu saatine hizalı geri sayım ve dosya yükleme bileşeni (#15, zorunlu şart 1 ve 2'nin arayüzü)
 - Notlandırma ekranı ve ek süre modalı (#20)
+- Teslim geçmişi ve bildirim merkezi (#21)
 - Öğrenci karnesi ve eğitmen panosu (#26, zorunlu şart 3'ün arayüzü)
+- Mobil uyum ve bileşen testleri (#27), [docs/frontend.md](docs/frontend.md) (#32)
 
 **İsmail Atasoy — Backend** (`api/src/routes`, `services`, `middleware`, `db/`, `backend` etiketi)
 - Şema: users, courses, enrollments, assignments, extensions, submissions, grades, feedback (#4, #16, #17, #22)
