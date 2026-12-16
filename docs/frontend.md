@@ -33,7 +33,7 @@ CI (`.github/workflows/ci.yml`) `npm ci`, `npm run lint`, `npm test`, `npm run b
 
 ## Ekranlar ve roller
 
-Roller `docs/api.md`'deki gibidir: `student`, `instructor`, `admin`. Rol bazlı rotalar `ProtectedRoute` ile korunur; rolü uymayan kullanıcı kendi ana sayfasına yönlendirilir. Token geçersizse (`401`) oturum kapanır ve giriş ekranı açılır.
+Roller `docs/api.md`'deki gibidir: `student`, `instructor`, `admin`. Rol bazlı rotalar `ProtectedRoute` ile korunur; rolü uymayan kullanıcı adres çubuğundan başka rolün sayfasını açarsa 403 sayfası görür (`pages/Forbidden.jsx`). Token geçersizse (`401`) oturum kapanır ve giriş ekranı açılır; giriş yapınca kaldığı sayfaya (sorgu parametreleriyle) döner.
 
 | Rota | Rol | Ekran | Kullanılan uçlar |
 |---|---|---|---|
@@ -62,7 +62,7 @@ Roller `docs/api.md`'deki gibidir: `student`, `instructor`, `admin`. Rol bazlı 
 |---|---|
 | `FileUploadProgress.test.jsx` | Uzantı/boyut reddi, 413/415/403/DEADLINE_PASSED mesajları, kilit, ilerleme, iptal |
 | `CountdownTimer.test.jsx` | Kalan süre gösterimi, süre bitince kilit, sunucu saati farkı, ek süre |
-| `ProtectedRoute.test.jsx` | Oturumsuz yönlendirme, yanlış rol, doğru rol |
+| `ProtectedRoute.test.jsx` | Oturumsuz yönlendirme, yanlış rolde 403 sayfası, doğru rol |
 | `GradeForm.test.jsx` | Puan aralığı ve ondalık, sunucuya gitmeyen hatalı puan, "güncellendi" etiketi, sunucu hatası |
 | `client.test.js` | Ortak hata biçiminin okunması |
 

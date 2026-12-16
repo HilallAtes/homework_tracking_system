@@ -38,10 +38,12 @@ describe('ProtectedRoute (rol bazlı rota)', () => {
     expect(screen.getByText('giriş sayfası')).toBeInTheDocument();
   });
 
-  test('rol uymuyorsa kullanıcının ana sayfasına yönlendirir', () => {
+  test('rol uymuyorsa 403 sayfası, sayfa içeriği gösterilmez', () => {
     login('student');
     renderAt('/grading');
-    expect(screen.getByText('dersler')).toBeInTheDocument();
+    expect(screen.getByTestId('forbidden')).toHaveTextContent('403');
+    expect(screen.queryByText('notlandırma')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ana sayfaya dön' })).toHaveAttribute('href', '/courses');
   });
 
   test('rol uyuyorsa sayfayı gösterir', () => {
