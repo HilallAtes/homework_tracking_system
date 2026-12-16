@@ -9,38 +9,26 @@ process.env.STORAGE_DIR = STORAGE;
 const express = require('express');
 const request = require('supertest');
 const { pool } = require('../src/db');
-const { AppError } = require('../src/errors');
 const { errorHandler, signToken } = require('../src/middleware');
 const { createSubmissionRouter } = require('../src/files/submissions');
 
-// checkDeadline / createSubmission (#17) gelene kadar docs/api.md sözleşmesine uyan sahteleri.
-// Saat testten kontrol edilir; her çağrının hangi bağlantıyla yapıldığı kaydedilir.
+const { checkDeadline } = require('../src/services/deadline');
+const { createSubmission } = require('../src/services/submissions');
+
+// Gerçek checkDeadline / createSubmission (#17) kullanılır; saat testten kontrol edilir ve
+// her deadline çağrısının hangi bağlantıyla yapıldığı kaydedilir.
 let clock;
 let deadlineCalls;
 
-async function fakeCheckDeadline(db, assignmentId, studentId, now) {
+async function trackedCheckDeadline(db, ...rest) {
   deadlineCalls.push(db === pool ? 'pool' : 'transaction');
-  const { rows: [a] } = await db.query('SELECT due_at, is_published FROM assignments WHERE id = $1', [assignmentId]);
-  if (!a || !a.is_published) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
-  if (now > a.due_at) throw new AppError(403, 'DEADLINE_PASSED', 'Teslim süresi doldu');
-  return { allowed: true, isLate: false, dueAt: a.due_at };
-}
-
-async function fakeCreateSubmission(tx, { assignmentId, studentId, isLate }) {
-  const { rows: [row] } = await tx.query(
-    `INSERT INTO submissions (assignment_id, student_id, version, is_late)
-     SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3 FROM submissions WHERE assignment_id = $1 AND student_id = $2
-     RETURNING id, version, is_late, submitted_at`,
-    [assignmentId, studentId, isLate],
-  );
-  return { id: row.id, version: row.version, isLate: row.is_late, submittedAt: row.submitted_at };
+  return checkDeadline(db, ...rest);
 }
 
 function buildApp(overrides = {}) {
   const app = express();
   app.use('/api/assignments', createSubmissionRouter({
-    checkDeadline: fakeCheckDeadline,
-    createSubmission: fakeCreateSubmission,
+    checkDeadline: trackedCheckDeadline,
     now: () => clock,
     ...overrides,
   }));
@@ -150,7 +138,7 @@ describe('geçerli teslim', () => {
 
   test('checkDeadline isLate: true dönerse teslim geç işaretlenir', async () => {
     const lateApp = buildApp({
-      checkDeadline: async (...args) => ({ ...(await fakeCheckDeadline(...args)), isLate: true }),
+      checkDeadline: async (...args) => ({ ...(await trackedCheckDeadline(...args)), isLate: true }),
     });
     const res = await upload(ali, PDF, 'odev1.pdf', assignment.id, lateApp);
     expect(res.status).toBe(201);
@@ -174,7 +162,7 @@ describe('deadline kilidi', () => {
     // 1. kontrol geçer, dosya yazılır; 2. kontrolden önce saat deadline'ı geçer
     const racingApp = buildApp({
       checkDeadline: async (db, ...rest) => {
-        const result = await fakeCheckDeadline(db, ...rest);
+        const result = await trackedCheckDeadline(db, ...rest);
         if (db === pool) clock = new Date(DUE.getTime() + 1000);
         return result;
       },
@@ -186,6 +174,51 @@ describe('deadline kilidi', () => {
     expect(ls('submissions')).toHaveLength(0);
     expect(ls('tmp')).toHaveLength(0);
     expect(await submissionRows()).toHaveLength(0);
+  });
+});
+
+describe('deadline kilidi: ek süre ve cezalı politika (gerçek checkDeadline)', () => {
+  test('süre geçmiş ama öğrenciye ek süre tanınmış → 201', async () => {
+    clock = new Date(DUE.getTime() + 3600 * 1000);
+    await pool.query(
+      'INSERT INTO extensions (assignment_id, student_id, new_due_at) VALUES ($1, $2, $3)',
+      [assignment.id, ali.id, new Date(DUE.getTime() + 2 * 3600 * 1000)]);
+    const res = await upload(ali);
+    expect(res.status).toBe(201);
+    expect(res.body.submission.isLate).toBe(false);
+  });
+
+  test('cezalı politikada pencere içinde → 201 ve isLate: true', async () => {
+    await pool.query(
+      "UPDATE assignments SET late_policy = 'penalty', late_window_hours = 24, late_penalty_percent = 10 WHERE id = $1",
+      [assignment.id]);
+    clock = new Date(DUE.getTime() + 3600 * 1000);
+    const res = await upload(ali);
+    expect(res.status).toBe(201);
+    expect(res.body.submission.isLate).toBe(true);
+    const [row] = await submissionRows();
+    expect(row.is_late).toBe(true);
+  });
+
+  test('cezalı politikada pencere dışında → 403 DEADLINE_PASSED', async () => {
+    await pool.query(
+      "UPDATE assignments SET late_policy = 'penalty', late_window_hours = 24, late_penalty_percent = 10 WHERE id = $1",
+      [assignment.id]);
+    clock = new Date(DUE.getTime() + 25 * 3600 * 1000);
+    const res = await upload(ali);
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('DEADLINE_PASSED');
+  });
+});
+
+describe('uygulamaya bağlı uç (src/app.js)', () => {
+  test('POST /api/assignments/:id/submissions gerçek uygulamada çalışır', async () => {
+    // Gerçek saatle çalışır: ödevin teslim tarihini ileri al
+    await pool.query("UPDATE assignments SET due_at = now() + interval '1 day' WHERE id = $1", [assignment.id]);
+    const realApp = require('../src/app');
+    const res = await upload(ali, PDF, 'odev1.pdf', assignment.id, realApp);
+    expect(res.status).toBe(201);
+    expect(res.body.submission.version).toBe(1);
   });
 });
 
@@ -207,7 +240,7 @@ describe('transaction', () => {
        VALUES ($1, $2, 'eski.pdf', 'pdf', 1, $3)`, [existing.id, crypto.randomUUID(), 'a'.repeat(64)]);
     const reusingApp = buildApp({
       createSubmission: async (tx, args) => {
-        await fakeCreateSubmission(tx, args);
+        await createSubmission(tx, args);
         return { id: existing.id, version: 1, isLate: false, submittedAt: new Date() };
       },
     });
