@@ -3,3 +3,5 @@
 storage
 .git
 docs
+**/dist
+backups

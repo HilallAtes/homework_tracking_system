@@ -37,12 +37,16 @@ services:
       db:
         condition: service_healthy
 
-  # Orkan web/ projesini kurunca açılacak (#2)
-  # web:
-  #   build: ./web
-  #   ports:
-  #     - "8080:80"
-  #   depends_on: [api]
+  # Nginx: derlenmiş React + /api → api:3000 (#30). storage volume'u buraya bağlanmaz.
+  web:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   dbdata:

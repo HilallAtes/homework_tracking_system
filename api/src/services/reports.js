@@ -1,0 +1,134 @@
+// Rapor hesapları (#28): ders istatistikleri ve not çizelgesi. Ortalamalar average.js'ten gelir.
+const { getClassAverage, getCourseAverages } = require('./average');
+
+const round2 = (n) => Math.round(n * 100) / 100;
+const iso = (d) => (d instanceof Date ? d.toISOString() : d);
+
+// Öğrenci ortalamalarının 10'luk aralıklara dağılımı: her zaman 10 aralık, son aralık [90,100] kapalı.
+// Ortalaması null olan öğrenci sayılmaz.
+function buildDistribution(averages) {
+  const bins = Array.from({ length: 10 }, (_, i) => ({ min: i * 10, max: (i + 1) * 10, count: 0 }));
+  for (const avg of averages) {
+    if (avg === null) continue;
+    bins[Math.min(Math.floor(avg / 10), 9)].count += 1;
+  }
+  return bins;
+}
+
+// now: karar sunucu saatine göre verilir (yalnızca testlerde sabitlenir)
+async function getCourseStats(db, courseId, now = new Date()) {
+  const [{ rows: [{ count: studentCount }] }, classAverage, averages, { rows: assignmentRows }, { rows: missingRows }] = await Promise.all([
+    db.query('SELECT COUNT(*)::int AS count FROM enrollments WHERE course_id = $1', [courseId]),
+    getClassAverage(db, courseId),
+    getCourseAverages(db, courseId),
+    // Öğrencinin son sürümüne göre: teslim sayısı (geçler dahil) ve geç sayısı
+    db.query(
+      `SELECT a.id, a.title, a.due_at,
+              COUNT(l.id)::int AS submitted_count,
+              COUNT(l.id) FILTER (WHERE l.is_late)::int AS late_count
+         FROM assignments a
+         LEFT JOIN enrollments e ON e.course_id = a.course_id
+         LEFT JOIN LATERAL (
+           SELECT s.id, s.is_late FROM submissions s
+            WHERE s.assignment_id = a.id AND s.student_id = e.student_id
+            ORDER BY s.version DESC LIMIT 1
+         ) l ON TRUE
+        WHERE a.course_id = $1 AND a.is_published
+        GROUP BY a.id
+        ORDER BY a.due_at ASC, a.id ASC`,
+      [courseId],
+    ),
+    // Etkin bitiş tarihi (ek süre dahil) geçmiş ödevlerde teslim etmeyenler
+    db.query(
+      `SELECT a.id AS assignment_id, a.title, u.id AS student_id, u.full_name, u.email
+         FROM assignments a
+         JOIN enrollments e ON e.course_id = a.course_id
+         JOIN users u ON u.id = e.student_id
+         LEFT JOIN extensions x ON x.assignment_id = a.id AND x.student_id = e.student_id
+        WHERE a.course_id = $1 AND a.is_published
+          AND COALESCE(x.new_due_at, a.due_at) < $2
+          AND NOT EXISTS (
+            SELECT 1 FROM submissions s WHERE s.assignment_id = a.id AND s.student_id = e.student_id
+          )
+        ORDER BY a.due_at ASC, a.id ASC, u.full_name ASC, u.id ASC`,
+      [courseId, now],
+    ),
+  ]);
+
+  const missingByAssignment = new Map();
+  for (const r of missingRows) {
+    if (!missingByAssignment.has(r.assignment_id)) {
+      missingByAssignment.set(r.assignment_id, { assignmentId: r.assignment_id, title: r.title, students: [] });
+    }
+    missingByAssignment.get(r.assignment_id).students.push({ id: r.student_id, fullName: r.full_name, email: r.email });
+  }
+
+  return {
+    studentCount,
+    classAverage,
+    assignments: assignmentRows.map((a) => ({
+      assignmentId: a.id,
+      title: a.title,
+      dueAt: iso(a.due_at),
+      submittedCount: a.submitted_count,
+      lateCount: a.late_count,
+      missingCount: studentCount - a.submitted_count,
+      submissionRate: studentCount === 0 ? 0 : round2(a.submitted_count / studentCount),
+    })),
+    gradeDistribution: buildDistribution(averages.map((s) => s.average)),
+    missingSubmissions: [...missingByAssignment.values()],
+  };
+}
+
+// CSV hücresi: ; " ve satır sonu içeriyorsa tırnaklanır. Metin hücresi = + - @ (ve sekme/CR) ile
+// başlıyorsa başına ' konur (CSV/formül enjeksiyonu). Sayılar metin sayılmaz ve olduğu gibi yazılır.
+function csvText(value) {
+  let s = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+// Türkçe Excel: ondalık ayırıcı virgül
+function csvNumber(n) {
+  return n === null || n === undefined ? '' : String(n).replace('.', ',');
+}
+
+async function buildGradebookCsv(db, courseId) {
+  const [{ rows: assignments }, averages, { rows: grades }] = await Promise.all([
+    db.query(
+      'SELECT id, title FROM assignments WHERE course_id = $1 AND is_published ORDER BY due_at ASC, id ASC',
+      [courseId],
+    ),
+    getCourseAverages(db, courseId),
+    // Öğrencinin her ödevdeki SON sürümünün notu (finalPoints)
+    db.query(
+      `SELECT e.student_id, a.id AS assignment_id,
+              ROUND(g.points - g.late_penalty_applied, 2) AS final_points
+         FROM enrollments e
+         JOIN assignments a ON a.course_id = e.course_id AND a.is_published
+         JOIN LATERAL (
+           SELECT s.id FROM submissions s
+            WHERE s.assignment_id = a.id AND s.student_id = e.student_id
+            ORDER BY s.version DESC LIMIT 1
+         ) l ON TRUE
+         JOIN grades g ON g.submission_id = l.id
+        WHERE e.course_id = $1`,
+      [courseId],
+    ),
+  ]);
+
+  const finalByKey = new Map(grades.map((g) => [`${g.student_id}:${g.assignment_id}`, Number(g.final_points)]));
+  const header = ['Ad Soyad', 'E-posta', ...assignments.map((a) => a.title), 'Ortalama'].map(csvText).join(';');
+  const lines = averages.map((s) => [
+    csvText(s.fullName),
+    csvText(s.email),
+    ...assignments.map((a) => csvNumber(finalByKey.get(`${s.studentId}:${a.id}`))),
+    csvNumber(s.average),
+  ].join(';'));
+
+  // UTF-8 BOM: Excel'de Türkçe karakterler bozulmasın
+  const BOM = String.fromCharCode(0xfeff);
+  return `${BOM}${[header, ...lines].join('\r\n')}\r\n`;
+}
+
+module.exports = { getCourseStats, buildGradebookCsv, buildDistribution, csvText, csvNumber };

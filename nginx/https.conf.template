@@ -1,0 +1,48 @@
+# Yayın ortamı (docker-compose.prod.yml): HTTPS + Let's Encrypt.
+# Nginx imajı açılışta ${SERVER_NAME}'i ortam değişkeninden doldurur (/etc/nginx/templates).
+
+server_tokens off;
+
+# HSTS yalnızca HTTPS yanıtlarına (security-headers.conf)
+map $scheme $hsts {
+    https   "max-age=31536000";
+    default "";
+}
+
+# 80: yalnızca Let's Encrypt doğrulaması ve HTTPS'e yönlendirme
+server {
+    listen 80;
+    server_name ${SERVER_NAME};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    # Konteyner healthcheck'i (Dockerfile) HTTP'den gelir
+    location = /health {
+        proxy_pass http://api:3000/health;
+        access_log off;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${SERVER_NAME};
+
+    ssl_certificate     /etc/letsencrypt/live/${SERVER_NAME}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${SERVER_NAME}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    client_max_body_size 51m;
+
+    include /etc/nginx/snippets/security-headers.conf;
+    include /etc/nginx/snippets/app-locations.conf;
+}
