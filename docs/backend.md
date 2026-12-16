@@ -255,7 +255,7 @@ Her test kendi kurs/ödev/kullanıcılarını oluşturur ve seed verisini bozmaz
 ## 7. Bilinen sınırlamalar
 
 - **Ödev silinince yönerge dosyaları diskte kalır:** `DELETE /api/assignments/:id` ödev satırını (ve `assignment_files` satırlarını `CASCADE` ile) siler, ancak `storage/` altındaki fiziksel yönerge dosyalarını silmez (dosya deposu Üye 3'tedir); artık dosyalar için temizlik betiği yoktur.
-- **Teslim yükleme ucu** (`POST /api/assignments/:id/submissions`, #18/#56) `checkDeadline` ve `createSubmission`'ı kullanır; bu belge yazılırken `main`'de değildir.
+- **Teslim yükleme ucu** (`POST /api/assignments/:id/submissions`, #18/#56) `checkDeadline` ve `createSubmission`'ı kullanır; `src/files/submissions.js`'te, `app.js`'de bağlıdır.
 - **Geç cezası notlama anında sabitlenir:** ödevin politikası sonradan değişirse mevcut notlar yeniden hesaplanmaz; eğitmen notu yeniden girerek güncelleyebilir.
 - **PATCH ile politika değişimi:** `latePolicy`, `lateWindowHours`, `latePenaltyPercent` mevcut + gönderilen değerlerle birlikte doğrulanır; `penalty → closed` için aynı istekte pencere ve ceza da `0` gönderilmelidir.
 - **`stats` sınıf ortalaması** öğrencilerin (2 ondalığa yuvarlanmış) ortalamalarının ortalamasıdır; ağırlıklı toplam değildir.
