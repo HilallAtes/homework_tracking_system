@@ -63,7 +63,10 @@ function GuestOnly({ children }) {
   const { isAuthenticated, user } = useAuth();
   const location = useLocation();
   if (isAuthenticated) {
-    return <Navigate to={location.state?.from?.pathname || homeFor(user.role)} replace />;
+    // Token süresi dolup girişe düşen kullanıcı kaldığı sayfaya (sorgu parametreleriyle) döner
+    const from = location.state?.from;
+    const back = from ? `${from.pathname}${from.search || ''}${from.hash || ''}` : homeFor(user.role);
+    return <Navigate to={back} replace />;
   }
   return children;
 }

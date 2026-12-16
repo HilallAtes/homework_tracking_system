@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { homeFor, useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/AuthContext';
+import Forbidden from '../pages/Forbidden';
 
 /**
  * Kullanım:
@@ -13,8 +14,9 @@ export default function ProtectedRoute({ roles, children }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
+  // Rol uymuyorsa 403 sayfası (adres çubuğuna başka rolün rotası yazılınca)
   if (roles && !roles.includes(user.role)) {
-    return <Navigate to={homeFor(user.role)} replace />;
+    return <Forbidden />;
   }
   return children ?? <Outlet />;
 }
