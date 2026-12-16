@@ -63,9 +63,13 @@ API her açılışta seed'i çalıştırır; hesaplar ve dersler her zaman aşa�
 | CEN317 | Yazılım Mühendisliği | `K7M2QX9A` |
 | CEN304 | Veritabanı Yönetim Sistemleri | `P4N8R3TW` |
 
+Her derste üç demo ödevi vardır: biri teslim tarihi geçmiş, biri açık, biri taslak. CEN317'nin geçmiş ödevinde (Ödev 1) Elif Şahin'e ek süre tanınmıştır. Ödevler yalnızca ilk açılışta oluşturulur; sonraki açılışlarda tarihleri ve teslimler sıfırlanmaz. Teslim ve not seed'lenmez, demoda arayüzden yapılır.
+
 Mimari, dosya hattı, bildirimler ve ortam değişkenleri: [docs/integration.md](docs/integration.md)
 
 Backend (şema diyagramı, deadline kilidi, dinamik ortalama, testler): [docs/backend.md](docs/backend.md)
+
+Boş makinede kurulum provası ve yayına alma kontrol listesi: [docs/yayin-ve-kurulum-provasi.md](docs/yayin-ve-kurulum-provasi.md) · Sunum akışı: [docs/sunum.md](docs/sunum.md)
 
 Frontend (ekranlar, rol bazlı rotalar, geliştirme ve testler, ekran görüntüleri): [docs/frontend.md](docs/frontend.md)
 
