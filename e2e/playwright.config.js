@@ -21,7 +21,8 @@ module.exports = defineConfig({
   projects: [
     // Tarayıcısız: API ve Nginx davranışı (playwright install gerekmez)
     { name: 'api', testMatch: /.*\.api\.spec\.js/ },
-    // Arayüz senaryoları web/ derlenince eklenecek (#2); npx playwright install chromium gerekir
-    { name: 'ui', testMatch: /.*\.ui\.spec\.js/, use: { browserName: 'chromium' } },
+    // Arayüz senaryoları (derlenmiş web/, Nginx üzerinden); npx playwright install chromium gerekir.
+    // Sayfa istekleri HTML beklediği için api projesinin Accept: application/json başlığı burada yok.
+    { name: 'ui', testMatch: /.*\.ui\.spec\.js/, use: { browserName: 'chromium', extraHTTPHeaders: {} } },
   ],
 });

@@ -6,6 +6,7 @@
   "scripts": {
     "test": "playwright test",
     "test:api": "playwright test --project=api",
+    "test:ui": "playwright test --project=ui",
     "report": "playwright show-report"
   },
   "engines": {
