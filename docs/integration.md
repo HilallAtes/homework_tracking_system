@@ -2,7 +2,7 @@
 
 Katmanların birbirine nasıl bağlandığı, dosyaların nerede durduğu, bildirimlerin nasıl üretildiği ve projenin nasıl çalıştırıldığı. Uçların ayrıntılı sözleşmesi [`api.md`](api.md)'de, iş bölümü [`is-bolumu.pdf`](is-bolumu.pdf)'te.
 
-> Bu belge #47–#57 merge edildikten sonraki durumu anlatır. `checkDeadline` / `createSubmission` (#17) gelene kadar teslim ucu (#18) uygulamaya bağlı değildir.
+> Bu belge #47–#65 ve #56 merge edildikten sonraki durumu anlatır. Teslim ucu (#18) `checkDeadline` / `createSubmission` (#17) servisleriyle uygulamaya bağlıdır.
 
 ## Mimari
 

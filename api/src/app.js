@@ -10,6 +10,7 @@ const assignmentRoutes = require('./routes/assignments');
 const notificationRoutes = require('./notifications/routes');
 const errorHandler = require('./middleware/errorHandler');
 const { filesRouter, assignmentFilesRouter } = require('./files/routes');
+const { createSubmissionRouter } = require('./files/submissions');
 
 const app = express();
 app.use(express.json());
@@ -27,6 +28,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/time', timeRoutes);
 app.use('/api/files', filesRouter);
 app.use('/api/assignments', assignmentFilesRouter);
+app.use('/api/assignments', createSubmissionRouter());
 app.use('/api/assignments', assignmentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', courseRoutes);
