@@ -137,4 +137,39 @@ gh pr create --base main
 
 ## Kim ne yaptı
 
-_Teslimden önce doldurulacak._
+Ayrıntı her issue'da ve kapatan PR'da. Zorunlu şartların her biri en az iki kişinin işiyle gösterilir.
+
+**Orkan Tuncer Atik — Frontend** (`web/`, `frontend` etiketi)
+- Vite + React iskeleti, router ve rol bazlı uygulama kabuğu (#2)
+- Ortak bileşenler ve mock API katmanı, Axios istemcisi (#3)
+- Giriş/kayıt ekranları, AuthContext ve korumalı rotalar (#8)
+- Ders ekranları ve admin kullanıcı yönetimi (#9)
+- Ödev oluşturma/düzenleme formu (#14)
+- Ödev detayı: sunucu saatine hizalı geri sayım ve dosya yükleme bileşeni (#15, zorunlu şart 1 ve 2'nin arayüzü)
+- Notlandırma ekranı ve ek süre modalı (#20)
+- Teslim geçmişi ve bildirim merkezi (#21)
+- Öğrenci karnesi ve eğitmen panosu (#26, zorunlu şart 3'ün arayüzü)
+- Mobil uyum ve bileşen testleri (#27), [docs/frontend.md](docs/frontend.md) (#32)
+
+**İsmail Atasoy — Backend** (`api/src/routes`, `services`, `middleware`, `db/`, `backend` etiketi)
+- Şema: users, courses, enrollments, assignments, extensions, submissions, grades, feedback (#4, #16, #17, #22)
+- Auth: kayıt, giriş, JWT ve yetki middleware'leri (#10)
+- Ders ve admin uçları, errorHandler, seed verisi (#11)
+- Ödev CRUD, yayınlama ve ek süre uçları (#16)
+- Deadline kilidi: `checkDeadline` ve `createSubmission` (#17, **zorunlu şart 2**)
+- Notlandırma, geç cezası ve geri bildirim (#22)
+- Dinamik ortalama: `student_course_average` VIEW'i ve averageService (#23, **zorunlu şart 3**)
+- Rapor uçları ve CSV (#28), API testleri (#29), [docs/backend.md](docs/backend.md) (#33)
+
+**Hilal Ateş — Entegrasyon / Sunucu** (`api/src/files`, `api/src/notifications`, `nginx/`, `e2e/`, `docker-compose.yml`, `.github/`, `entegrasyon` etiketi)
+- Depo kurulumu, Docker Compose, migration altyapısı, CI (#5, #6, #7)
+- Dosya hattı: Multer, `storage/`, dosya tabloları (#12)
+- Dosya format ve boyut doğrulaması, imza kontrolü (#13, **zorunlu şart 1**)
+- Teslim yükleme hattı: deadline çift kontrolü ve transaction (#18)
+- Güvenli indirme ve yönerge dosyaları (#19)
+- Bildirimler ve teslime 24 saat kala hatırlatma (#24, #25)
+- Nginx, HTTPS ve yedekleme betiği (#30)
+- Playwright uçtan uca senaryoları (#31)
+- [docs/integration.md](docs/integration.md), kurulum provası ve README (#34)
+
+**Ortak:** API sözleşmesi [docs/api.md](docs/api.md) (#1), sunum provası (#35).
