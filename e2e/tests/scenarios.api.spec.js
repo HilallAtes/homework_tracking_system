@@ -1,6 +1,5 @@
-// docs/is-bolumu.pdf §3.5'teki 10 senaryo. Numara PDF'teki tabloyla aynı.
-// Henüz yazılmamış uçlara bağlı olanlar test.fixme: neyi beklediği yanında yazılı.
-// O uç gelince fixme kaldırılıp gövde yazılır; liste raporda "skipped" olarak görünür.
+// docs/is-bolumu.pdf §3.5'teki senaryolar 8 ve 10, ayrıca Nginx davranışı. Numara PDF'teki
+// tabloyla aynı. Teslim, not ve ortalama senaryoları (1–7, 9) submissions.api.spec.js'te.
 const { test, expect } = require('@playwright/test');
 const { ACCOUNTS, PASSWORD, login } = require('./helpers');
 
@@ -79,13 +78,3 @@ test.describe('Nginx', () => {
     expect((await res.json()).error.code).toBe('FILE_TOO_LARGE');
   });
 });
-
-// Ödev açma (#16), teslim yükleme (#18 ← #17), not (#22) ve ortalama (#23) uçlarını bekleyenler
-test.fixme('1 — eğitmen ödev açar → öğrenci geçerli PDF yükler → eğitmen 80 verir → karnede ortalama 80 [#16, #18, #22, #23]', async () => {});
-test.fixme('2 — izinsiz uzantı (.txt) → 415 ve anlaşılır mesaj [#16, #18]', async () => {});
-test.fixme('3 — uzantısı .pdf yapılmış .exe → 415, içerik uyuşmuyor [#16, #18]', async () => {});
-test.fixme('4 — limitin 1 KB üstündeki dosya → 413, diskte yarım dosya kalmaz [#16, #18]', async () => {});
-test.fixme('5 — 0 baytlık dosya → 400 EMPTY_FILE [#16, #18]', async () => {});
-test.fixme('6 — süresi dolmuş ödeve yükleme → 403 DEADLINE_PASSED [#16, #17, #18]', async () => {});
-test.fixme("7 — öğrenci B, öğrenci A'nın dosya id'siyle indirme dener → 403 [#16, #18, #19]", async () => {});
-test.fixme('9 — not 60 → 90 güncellenir, karnedeki ortalama aynı yenilemede değişir [#22, #23]', async () => {});
