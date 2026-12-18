@@ -86,6 +86,7 @@ function AssignmentIndex() {
 /* /grading/:assignmentId — dersteki her öğrenci için bir satır (GET /assignments/:id/submissions) */
 function GradingTable({ assignmentId }) {
   const [assignment, setAssignment] = useState(null);
+  const [rubric, setRubric] = useState([]);
   const [items, setItems] = useState([]);
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
@@ -96,11 +97,13 @@ function GradingTable({ assignmentId }) {
 
   const load = useCallback(async () => {
     try {
-      const [{ assignment: a }, { items: list }] = await Promise.all([
+      const [{ assignment: a }, { items: list }, { rubric: r }] = await Promise.all([
         services.getAssignment(assignmentId),
         services.getAssignmentSubmissions(assignmentId, filter),
+        services.getRubric(assignmentId),
       ]);
       setAssignment(a);
+      setRubric(r.criteria);
       setItems(list);
       setReloads((n) => n + 1);
       setError('');
@@ -145,6 +148,7 @@ function GradingTable({ assignmentId }) {
             Son teslim: {fmtDate(assignment.dueAt)} • {submitted} teslim • {graded} notlu
             {assignment.latePolicy === 'penalty' &&
               ` • geç teslime %${assignment.latePenaltyPercent} ceza (sunucu hesaplar)`}
+            {rubric.length > 0 && ` • rubrikle notlandırılır (${rubric.length} ölçüt)`}
           </p>
         </div>
         <select
@@ -222,8 +226,10 @@ function GradingTable({ assignmentId }) {
                 <GradeForm
                   initialPoints={r.grade?.points}
                   maxPoints={assignment.maxPoints}
-                  onSave={async (points) => {
-                    const res = await services.gradeSubmission(r.latestSubmission.id, points);
+                  rubric={rubric}
+                  initialRubricScores={r.grade?.rubricScores}
+                  onSave={async (points, rubricScores) => {
+                    const res = await services.gradeSubmission(r.latestSubmission.id, points, rubricScores);
                     await load();
                     return res;
                   }}

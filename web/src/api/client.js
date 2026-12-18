@@ -123,6 +123,8 @@ export const services = {
   },
   setExtension: (assignmentId, studentId, newDueAt) =>
     data(api.post(`/assignments/${assignmentId}/extensions`, { studentId, newDueAt })),
+  getRubric: (assignmentId) => data(api.get(`/assignments/${assignmentId}/rubric`)),
+  saveRubric: (assignmentId, criteria) => data(api.put(`/assignments/${assignmentId}/rubric`, { criteria })),
 
   // Teslimler
   submitAssignment: (id, file, { onProgress, signal } = {}) => {
@@ -144,7 +146,9 @@ export const services = {
   getMySubmissions: (id) => data(api.get(`/assignments/${id}/my-submissions`)),
 
   // Notlar ve geri bildirim
-  gradeSubmission: (submissionId, points) => data(api.put(`/submissions/${submissionId}/grade`, { points })),
+  // rubricScores verilirse puan sunucuda ölçüt puanlarının toplamı olarak hesaplanır
+  gradeSubmission: (submissionId, points, rubricScores) =>
+    data(api.put(`/submissions/${submissionId}/grade`, rubricScores ? { points, rubricScores } : { points })),
   getFeedback: (gradeId) => data(api.get(`/grades/${gradeId}/feedback`)),
   addFeedback: (gradeId, body) => data(api.post(`/grades/${gradeId}/feedback`, { body })),
 
