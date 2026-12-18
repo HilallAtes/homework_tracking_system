@@ -14,6 +14,7 @@ read -r answer
 [ "$answer" = "e" ] || { echo "İptal edildi."; exit 1; }
 
 $COMPOSE exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --single-transaction' < "$SRC/db.dump"
-$COMPOSE exec -T api sh -c 'find /app/storage -mindepth 1 -maxdepth 1 ! -name tmp -exec rm -rf {} + && tar -C /app/storage -xzf -' < "$SRC/storage.tar.gz"
+$COMPOSE exec -T api sh -c 'find /app/storage -mindepth 1 -maxdepth 1 ! -name tmp -exec rm -rf {} + && tar -C /app/storage -xzf - && mkdir -p /app/storage/submissions /app/storage/assignments' < "$SRC/storage.tar.gz"
+# Not: API bu klasörleri yalnızca açılışta oluşturur; yedekte boşlarsa yukarıdaki mkdir olmadan yüklemeler 500 verir
 
 echo "Geri yüklendi: $SRC"
