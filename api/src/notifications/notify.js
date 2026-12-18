@@ -1,6 +1,6 @@
 const { pool } = require('../db');
 
-const KINDS = ['assignment_published', 'grade_posted', 'deadline_reminder'];
+const KINDS = ['assignment_published', 'grade_posted', 'deadline_reminder', 'announcement'];
 
 function logError(err) {
   if (process.env.NODE_ENV !== 'test') console.error('notify() başarısız:', err);

@@ -161,6 +161,15 @@ export const services = {
   downloadAssignmentFile: (fileId, name) => downloadFile(`/files/assignments/${fileId}`, name),
   downloadSubmissionFile: (fileId, name) => downloadFile(`/files/submissions/${fileId}`, name),
 
+  // Duyurular
+  getCourseAnnouncements: (courseId) => data(api.get(`/courses/${courseId}/announcements`)),
+  createAnnouncement: (courseId, payload) => data(api.post(`/courses/${courseId}/announcements`, payload)),
+  updateAnnouncement: (id, payload) => data(api.patch(`/announcements/${id}`, payload)),
+  deleteAnnouncement: (id) => api.delete(`/announcements/${id}`),
+  getAnnouncementComments: (id) => data(api.get(`/announcements/${id}/comments`)),
+  addAnnouncementComment: (id, body) => data(api.post(`/announcements/${id}/comments`, { body })),
+  deleteAnnouncementComment: (id, commentId) => api.delete(`/announcements/${id}/comments/${commentId}`),
+
   // Bildirimler
   getNotifications: (params) => data(api.get('/notifications', { params })),
   markNotificationRead: (id) => data(api.patch(`/notifications/${id}/read`)),
