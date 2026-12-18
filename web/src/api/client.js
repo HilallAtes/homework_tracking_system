@@ -116,6 +116,8 @@ export const services = {
   updateAssignment: (id, payload) => data(api.patch(`/assignments/${id}`, payload)),
   deleteAssignment: (id) => api.delete(`/assignments/${id}`),
   publishAssignment: (id) => data(api.post(`/assignments/${id}/publish`)),
+  // body: { courseId?, dueAt?, title? } — gönderilmeyen alan kaynaktan alınır
+  duplicateAssignment: (id, body = {}) => data(api.post(`/assignments/${id}/duplicate`, body)),
   uploadAssignmentFile: (id, file) => {
     const form = new FormData();
     form.append('file', file);

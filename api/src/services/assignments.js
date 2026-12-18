@@ -24,6 +24,7 @@ function formatAssignment(row) {
     missingCountsAsZero: row.missing_counts_as_zero,
     isPublished: row.is_published,
     publishedAt: iso(row.published_at),
+    scheduledPublishAt: iso(row.scheduled_publish_at ?? null),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
@@ -35,8 +36,11 @@ function formatStudentAssignment(row) {
   let myStatus = 'missing';
   if (row.latest_submission_late === true) myStatus = 'late';
   else if (row.latest_submission_late === false) myStatus = 'submitted';
+  // Zamanlanmış yayın yalnızca eğitmene gösterilir (öğrenci zaten yalnızca yayındakileri görür)
+  const assignment = formatAssignment(row);
+  delete assignment.scheduledPublishAt;
   return {
-    ...formatAssignment(row),
+    ...assignment,
     effectiveDueAt: iso(row.effective_due_at),
     myStatus,
   };
@@ -91,6 +95,8 @@ const fields = {
   latePenaltyPercent: z.number().int('Ceza tam sayı olmalı')
     .min(0, 'Ceza 0–100 olmalı').max(100, 'Ceza 0–100 olmalı'),
   missingCountsAsZero: z.boolean(),
+  // null: zamanlanmış yayını kaldırır
+  scheduledPublishAt: dateField.nullable(),
 };
 
 const createAssignmentSchema = z.object({
@@ -105,6 +111,7 @@ const createAssignmentSchema = z.object({
   lateWindowHours: fields.lateWindowHours.default(0),
   latePenaltyPercent: fields.latePenaltyPercent.default(0),
   missingCountsAsZero: fields.missingCountsAsZero.default(true),
+  scheduledPublishAt: fields.scheduledPublishAt.default(null),
 }).superRefine((v, ctx) => {
   for (const issue of lateRuleIssues(v)) ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
 });
@@ -115,6 +122,13 @@ const extensionSchema = z.object({
   studentId: z.number().int('studentId tam sayı olmalı').positive('studentId pozitif olmalı'),
   newDueAt: dateField,
 });
+
+// Ödevi kopyalama (POST /api/assignments/:id/duplicate). Gönderilmeyen alan kaynaktan alınır.
+const duplicateAssignmentSchema = z.object({
+  courseId: z.number().int('courseId tam sayı olmalı').positive('courseId pozitif olmalı').optional(),
+  dueAt: fields.dueAt.optional(),
+  title: fields.title.optional(),
+}).default({});
 
 const idParamSchema = z.object({
   id: z.string().regex(/^[1-9]\d*$/, 'Kimlik pozitif tam sayı olmalı').transform(Number),
@@ -129,6 +143,17 @@ function assertFuture(date, path, now = new Date()) {
   if (date <= now) throw validationError([{ path, message: 'Tarih gelecekte olmalı' }]);
 }
 
+// Zamanlanmış yayın kuralları: yalnızca taslakta, gelecekte ve teslim tarihinden önce.
+// scheduledPublishAt / dueAt: birleşik (mevcut + yeni) değerler; isPublished: ödevin şu anki durumu.
+function assertSchedule({ scheduledPublishAt, dueAt, isPublished }, now = new Date()) {
+  if (scheduledPublishAt == null) return;
+  if (isPublished) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödeve yayın zamanı verilemez');
+  assertFuture(scheduledPublishAt, 'scheduledPublishAt', now);
+  if (scheduledPublishAt >= dueAt) {
+    throw validationError([{ path: 'scheduledPublishAt', message: 'Yayın zamanı teslim tarihinden önce olmalı' }]);
+  }
+}
+
 module.exports = {
   formatAssignment,
   formatStudentAssignment,
@@ -137,7 +162,9 @@ module.exports = {
   createAssignmentSchema,
   updateAssignmentSchema,
   extensionSchema,
+  duplicateAssignmentSchema,
   idParamSchema,
   validationError,
   assertFuture,
+  assertSchedule,
 };

@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardCheck, Download, Paperclip, Pencil, Plus, Send, Trash2, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarClock,
+  ClipboardCheck,
+  Copy,
+  Download,
+  Paperclip,
+  Pencil,
+  Plus,
+  Send,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
 import CourseInsights from '../components/CourseInsights';
+import DuplicateAssignmentModal from '../components/DuplicateAssignmentModal';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '../lib/format';
@@ -21,6 +34,8 @@ export default function CourseDetail() {
   const [mode, setMode] = useState(null); // null | 'new' | assignmentId (düzenleme)
   const fileInput = useRef(null);
   const [fileTarget, setFileTarget] = useState(null);
+  const [copySource, setCopySource] = useState(null); // "Kopyala" penceresindeki ödev
+  const [myCourses, setMyCourses] = useState([]); // kopyalamada hedef ders seçenekleri
 
   const load = useCallback(async () => {
     try {
@@ -55,6 +70,20 @@ export default function CourseDetail() {
   const publish = (a) => {
     if (!window.confirm(`"${a.title}" yayına alınsın mı? Derse kayıtlı tüm öğrencilere bildirim gider.`)) return;
     run(() => services.publishAssignment(a.id), 'Ödev yayınlandı.');
+  };
+  const openDuplicate = (a) => {
+    setCopySource(a);
+    services
+      .getCourses()
+      .then((r) => setMyCourses(r.items))
+      .catch(() => setMyCourses([]));
+  };
+  const duplicate = async ({ courseId, dueAt, title }) => {
+    await services.duplicateAssignment(copySource.id, { courseId, dueAt, title });
+    setCopySource(null);
+    const other = courseId !== course.id ? myCourses.find((c) => c.id === courseId) : null;
+    toast('success', other ? `Ödev ${other.code} dersine taslak olarak kopyalandı.` : 'Ödev taslak olarak kopyalandı.');
+    await load();
   };
   const remove = (a) => {
     if (!window.confirm(`"${a.title}" silinsin mi? Bu işlem geri alınamaz.`)) return;
@@ -134,7 +163,12 @@ export default function CourseDetail() {
               onCancel={() => setMode(null)}
               onSubmit={async (payload) => {
                 await services.createAssignment(course.id, payload);
-                toast('success', 'Ödev taslak olarak oluşturuldu. Öğrenciler yayınladıktan sonra görür.');
+                toast(
+                  'success',
+                  payload.scheduledPublishAt
+                    ? `Ödev oluşturuldu; ${fmtDate(payload.scheduledPublishAt)} tarihinde otomatik yayınlanacak.`
+                    : 'Ödev taslak olarak oluşturuldu. Öğrenciler yayınladıktan sonra görür.',
+                );
                 setMode(null);
                 await load();
               }}
@@ -196,6 +230,15 @@ export default function CourseDetail() {
                           >
                             {a.isPublished ? 'Yayında' : 'Taslak'}
                           </span>
+                          {!a.isPublished && a.scheduledPublishAt && (
+                            <span
+                              className="badge inline-flex items-center gap-1 bg-sky-100 text-sky-700"
+                              data-testid="scheduled-badge"
+                              title="Bu zamanda otomatik yayınlanır"
+                            >
+                              <CalendarClock className="h-3 w-3" /> Planlandı: {fmtDate(a.scheduledPublishAt)}
+                            </span>
+                          )}
                           {!a.isPublished && (
                             <button
                               className="btn btn-secondary !px-2 !py-1 text-xs"
@@ -211,6 +254,14 @@ export default function CourseDetail() {
                             aria-label="Düzenle"
                           >
                             <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            className="btn btn-secondary !px-2 !py-1 text-xs"
+                            onClick={() => openDuplicate(a)}
+                            title="Ödevi kopyala"
+                            data-testid="duplicate-assignment"
+                          >
+                            <Copy className="h-3.5 w-3.5" /> Kopyala
                           </button>
                           <button
                             className="btn btn-secondary !px-2 !py-1 text-xs"
@@ -245,6 +296,16 @@ export default function CourseDetail() {
             </ul>
           )}
         </div>
+      )}
+
+      {isInstructor && (
+        <DuplicateAssignmentModal
+          open={copySource !== null}
+          assignment={copySource}
+          courses={myCourses}
+          onClose={() => setCopySource(null)}
+          onSave={duplicate}
+        />
       )}
 
       <CourseInsights courseId={course.id} />

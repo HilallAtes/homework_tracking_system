@@ -17,6 +17,10 @@ const fromAssignment = (a) => ({
   lateWindowHours: a?.lateWindowHours || 24,
   latePenaltyPercent: a?.latePenaltyPercent || 10,
   missingCountsAsZero: a?.missingCountsAsZero ?? true,
+  // Zamanlanmış yayın yalnızca taslak ödevde ayarlanır
+  isPublished: a?.isPublished ?? false,
+  scheduleEnabled: Boolean(a?.scheduledPublishAt),
+  scheduledPublishAt: toLocalInput(a?.scheduledPublishAt ?? Date.now() + 24 * 3600e3),
 });
 
 // Form durumu → POST/PATCH gövdesi (docs/api.md Assignment alanları)
@@ -34,6 +38,10 @@ export function toPayload(f) {
     lateWindowHours: penalty ? Number(f.lateWindowHours) : 0,
     latePenaltyPercent: penalty ? Number(f.latePenaltyPercent) : 0,
     missingCountsAsZero: f.missingCountsAsZero,
+    // Taslakta: işaretliyse yayın zamanı, değilse null (zamanlamayı kaldırır). Yayındaki ödevde gönderilmez.
+    ...(f.isPublished
+      ? {}
+      : { scheduledPublishAt: f.scheduleEnabled ? new Date(f.scheduledPublishAt).toISOString() : null }),
   };
 }
 
@@ -59,6 +67,11 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
     setFieldErrors({});
     if (f.allowedExtensions.length === 0) return setError('En az bir dosya türü seçin.');
     if (Number(f.maxSizeMB) <= 0 || Number(f.maxSizeMB) > 50) return setError('Dosya boyutu 0–50 MB arasında olmalı.');
+    if (!f.isPublished && f.scheduleEnabled) {
+      const at = new Date(f.scheduledPublishAt).getTime();
+      if (!(at > Date.now())) return setError('Yayın zamanı gelecekte olmalı.');
+      if (at >= new Date(f.dueAt).getTime()) return setError('Yayın zamanı son teslim tarihinden önce olmalı.');
+    }
     setBusy(true);
     try {
       await onSubmit(toPayload(f));
@@ -236,6 +249,41 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
         <input type="checkbox" checked={f.missingCountsAsZero} onChange={set('missingCountsAsZero')} />
         Teslim edilmeyen ödev ortalamada 0 sayılsın
       </label>
+
+      {!f.isPublished && (
+        <div className="space-y-2 md:col-span-2" data-testid="assignment-schedule">
+          <span className="label">Yayın zamanı</span>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={f.scheduleEnabled}
+              onChange={set('scheduleEnabled')}
+              data-testid="assignment-schedule-toggle"
+            />
+            Belirli bir zamanda otomatik yayınla
+          </label>
+          {f.scheduleEnabled ? (
+            <div>
+              <input
+                id="aschedule"
+                type="datetime-local"
+                required
+                aria-label="Yayın zamanı"
+                className="input md:!w-72"
+                value={f.scheduledPublishAt}
+                onChange={set('scheduledPublishAt')}
+                data-testid="assignment-schedule-input"
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Ödev bu zamanda yayına alınır ve öğrencilere bildirim gider. O zamana kadar taslak kalır.
+              </p>
+              <FieldError name="scheduledPublishAt" />
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">Taslak olarak kalır; &quot;Yayınla&quot; ile elle yayınlarsınız.</p>
+          )}
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 md:col-span-2">
