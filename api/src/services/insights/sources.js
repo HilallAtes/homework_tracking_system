@@ -78,17 +78,43 @@ function parseCrossref(json) {
     .filter((a) => a.title && a.url);
 }
 
+// Crossref sonuçlarında makale olmayan kayıtlar (editöryal, hakem teşekkürü vb.) çıkarılır
+const CROSSREF_JUNK = /^(editorial( board)?|front matter|back matter|issue information|table of contents|index|erratum|corrigendum|retraction|reviewers?|appreciation|acknowledg\w*)\b/i;
+
+function keywordStems(query) {
+  return query
+    .toLowerCase()
+    .split(/[\s-]+/)
+    .filter((w) => w.length >= 3)
+    .map((w) => w.replace(/s$/, ''));
+}
+
+/**
+ * İlgiye göre ilk ~40 kaydı alır; başlığında konunun tüm kelimeleri geçenleri seçer
+ * (dergi adı eşleşmesiyle gelen alakasız kayıtları eler), sonra atıf sayısına göre sıralar.
+ * Başlık eşleşmesi çok az kalırsa (bilinmeyen Türkçe ders adı gibi) ilgiye göre sıra korunur.
+ */
+function rankCrossref(items, query, rows) {
+  const clean = items.filter((a) => !CROSSREF_JUNK.test(a.title));
+  const stems = keywordStems(query);
+  const onTopic = clean.filter((a) => stems.every((w) => a.title.toLowerCase().includes(w)));
+  if (onTopic.length >= 3) {
+    return [...onTopic].sort((a, b) => (b.citations ?? 0) - (a.citations ?? 0)).slice(0, rows);
+  }
+  return clean.slice(0, rows);
+}
+
 async function fetchCrossref(query, { rows = 8, fromYear } = {}) {
   const params = new URLSearchParams({
     'query.bibliographic': query,
-    rows: String(rows * 2), // başlıksız/linksiz kayıtlar elenince de yeterli kalsın
-    filter: `type:journal-article,from-pub-date:${fromYear}-01-01`,
+    rows: '40',
+    filter: `type:journal-article,has-abstract:true,from-pub-date:${fromYear}-01-01`,
     sort: 'relevance',
     select: 'DOI,title,author,container-title,issued,published,URL,is-referenced-by-count',
   });
   if (process.env.CROSSREF_MAILTO) params.set('mailto', process.env.CROSSREF_MAILTO);
   const res = await httpGet(`https://api.crossref.org/works?${params}`);
-  return parseCrossref(await res.json()).slice(0, rows);
+  return rankCrossref(parseCrossref(await res.json()), query, rows);
 }
 
 /* ---------- arXiv ---------- */
@@ -174,6 +200,7 @@ module.exports = {
   parseCrossref,
   parseArxiv,
   parseKev,
+  rankCrossref,
   cleanText,
   KEV_URLS,
 };
