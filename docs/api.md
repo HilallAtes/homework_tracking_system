@@ -637,7 +637,9 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
       "submittedCount": 38,
       "lateCount": 5,
       "missingCount": 4,
-      "submissionRate": 0.9
+      "submissionRate": 0.9,
+      "gradedCount": 30,
+      "averagePercent": 74.5
     }
   ],
   "gradeDistribution": [
@@ -657,9 +659,72 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 - `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `submissionRate = submittedCount / studentCount` (2 ondalığa yuvarlanır, `studentCount` 0 ise `0`)
 - `gradeDistribution`: öğrenci ortalamalarının 10'luk aralıklara dağılımı; her zaman 10 aralık döner (`[0,10)`, …, `[90,100]`), boşların `count` değeri `0`'dır. Ortalaması `null` olan öğrenci sayılmaz
 - `missingSubmissions`: yalnızca teslim tarihi (ek süre dahil, sunucu saatine göre) geçmiş ödevler için teslim etmeyenler; teslim etmeyeni olmayan ödev listeye girmez
+- `gradedCount` / `averagePercent`: son teslimi notlanmış öğrenci sayısı ve bu notların (ceza sonrası) azami puana göre yüzde ortalaması (2 ondalık); notlu teslim yoksa `null`
 - `classAverage`: ortalaması `null` olmayan öğrencilerin (2 ondalığa yuvarlanmış) ortalamalarının ortalaması; öğrenci yoksa `null`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/assignments/:id/grade-stats` — dersin eğitmeni
+
+Ödevin not dağılımı. Her öğrencinin son teslim sürümünün ceza sonrası puanı (`finalPoints`) kullanılır.
+
+```json
+{
+  "assignmentId": 12,
+  "maxPoints": 50,
+  "studentCount": 4,
+  "submittedCount": 3,
+  "gradedCount": 2,
+  "points": { "mean": 35, "median": 35, "min": 25, "max": 45, "stdDev": 10 },
+  "percent": { "mean": 70, "median": 70, "min": 50, "max": 90, "stdDev": 20 },
+  "distribution": [{ "min": 0, "max": 10, "count": 0 }, { "min": 90, "max": 100, "count": 1 }]
+}
+```
+
+- `points`: puan cinsinden; `percent`: `maxPoints`'e göre yüzde. Not yoksa tüm alanlar `null`. `stdDev` popülasyon standart sapmasıdır
+- `distribution`: yüzdelerin 10'luk aralıklara dağılımı, her zaman 10 aralık (`/stats` ile aynı biçim)
+
+Hatalar: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/assignments/:id/similarity?threshold=0.2` — dersin eğitmeni
+
+Benzerlik (intihal) kontrolü: öğrencilerin son teslim dosyaları birbirleriyle karşılaştırılır.
+
+- Metin çıkarılan türler: `pdf`, `docx`, `pptx`, `xlsx`, metin/kod dosyaları (`txt`, `md`, `py`, `js`, …) ve `zip` içindeki metin/kod dosyaları. Diğer türlerde yalnızca birebir aynı dosya (SHA-256) kontrol edilir
+- Metin küçük harfe çevrilip kelimelere bölünür; 5 kelimelik parçalar üzerinden `similarity` (Jaccard, `|A∩B| / |A∪B|`) ve `containment` (`|A∩B| / min(|A|,|B|)`, kısa metnin ne kadarının diğerinde geçtiği) hesaplanır. 20 kelimeden kısa metinler karşılaştırılmaz
+- `threshold` (0.05–1, varsayılan 0.2): `similarity` veya `containment` bu değerin altındaysa çift listelenmez. Birebir kopyalar her zaman listelenir
+- `level`: `high` (birebir kopya, `similarity ≥ 0.5` ya da `containment ≥ 0.8`), `medium` (`similarity ≥ 0.25` ya da `containment ≥ 0.5`), aksi halde `low`
+- `pairs` önce birebir kopyalar, sonra `similarity` azalan sırada döner. `sharedPhrases`: ilk öğrencinin metninde ortak geçen en uzun en fazla 3 bölüm (200 karakterle kısaltılır)
+
+```json
+{
+  "assignmentId": 12,
+  "threshold": 0.2,
+  "submissionCount": 4,
+  "analyzedCount": 3,
+  "pairs": [
+    {
+      "students": [
+        { "student": { "id": 7, "fullName": "Ali Yılmaz", "email": "ali@ogr.edu.tr" }, "submissionId": 31, "version": 2, "fileName": "odev.pdf" },
+        { "student": { "id": 8, "fullName": "Banu Kaya", "email": "banu@ogr.edu.tr" }, "submissionId": 35, "version": 1, "fileName": "rapor.pdf" }
+      ],
+      "similarity": 0.8214,
+      "containment": 0.9512,
+      "exactCopy": false,
+      "level": "high",
+      "sharedPhrases": ["bağlı listeler dizilere göre ekleme ve silme işlemlerinde"]
+    }
+  ],
+  "skipped": [
+    { "student": { "id": 9, "fullName": "Can Öz", "email": "can@ogr.edu.tr" }, "submissionId": 40, "version": 1, "fileName": "ekran.png", "reason": "UNSUPPORTED_TYPE", "message": "…" }
+  ]
+}
+```
+
+- `skipped[].reason`: `UNSUPPORTED_TYPE`, `EXTRACTION_FAILED` (bozuk dosya), `TOO_SHORT`. Bu teslimler yine de birebir kopya kontrolüne girer
+- Sonuç saklanmaz; her istekte dosyalardan yeniden hesaplanır. Sonuç bir uyarıdır, karar eğitmenindir
+
+Hatalar: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 ### `GET /api/courses/:id/gradebook.csv` — dersin eğitmeni
 

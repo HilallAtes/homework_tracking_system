@@ -12,7 +12,7 @@
     "seed": "node ../db/seed/run.js",
     "cron:reminders": "node src/notifications/run-reminders.js",
     "lint": "eslint .",
-    "test": "jest --runInBand"
+    "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js --runInBand"
   },
   "engines": {
     "node": ">=20"
@@ -22,10 +22,12 @@
     "dotenv": "^18.0.8",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
+    "jszip": "^3.10.2",
     "multer": "^2.4.0",
     "node-cron": "^4.6.0",
     "node-pg-migrate": "^9.0.0",
     "nodemailer": "^10.6.7",
+    "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
