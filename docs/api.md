@@ -705,7 +705,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (JSON hata biçiminde)
 Ders sayfasında iki kart: hakemli makale önerileri ve alandaki son gelişmeler. Veri sunucu tarafında ücretsiz, anahtar gerektirmeyen kaynaklardan çekilir; tarayıcı dış sitelere istek atmaz (CSP `connect-src 'self'` korunur).
 
 - **Konu seçimi:** Ders adı Türkçe karakterleri sadeleştirilerek bilinen konularla eşlenir (`api/src/services/insights/topics.js`, ör. "Siber Güvenlik" → `cyber security`, arXiv `cs.CR`). Eşleşme yoksa ders adının kendisi aranır.
-- **Makaleler:** Crossref REST API, son 5 yılın dergi makaleleri, ilgiye göre ilk 8.
+- **Makaleler:** Crossref REST API, son 5 yılın özetli dergi makaleleri. İlgiye göre ilk 40 kayıttan editöryal/teşekkür gibi makale olmayanlar ve başlığında konu geçmeyenler elenir, kalanlar atıf sayısına göre sıralanıp ilk 8 gösterilir.
 - **Gelişmeler:** Güvenlik derslerinde CISA KEV (aktif istismar edilen açıklar, NVD bağlantısıyla; cisa.gov kapalıysa CISA'nın GitHub yansısı) + arXiv `cs.CR` son çalışmaları; diğer derslerde ilgili arXiv kategorisinin en yeni çalışmaları. Tarihe göre yeniden eskiye.
 - **Önbellek:** Bellekte; makaleler 24 saat, gelişmeler 1 saat (`INSIGHTS_ARTICLES_TTL_MS`, `INSIGHTS_DEVELOPMENTS_TTL_MS`). Aynı anda gelen istekler tek dış isteğe birleşir. Dış kaynak hata verirse son kayıt `stale: true` ile döner. Dış istek zaman aşımı 8 sn (`INSIGHTS_TIMEOUT_MS`). `INSIGHTS_DISABLED=true` dış istekleri kapatır. İsteğe bağlı `CROSSREF_MAILTO` Crossref'in "polite pool"una girer.
 - **Hata davranışı:** Kaynağa ulaşılamazsa uç yine `200` döner: `items: []`, `unavailable: true`. Ders sayfası bozulmaz.

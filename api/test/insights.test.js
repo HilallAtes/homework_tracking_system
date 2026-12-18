@@ -7,7 +7,7 @@ const { signToken } = require('../src/middleware');
 const insights = require('../src/services/insights');
 const { TtlCache } = require('../src/services/insights/cache');
 const { resolveTopic, normalize } = require('../src/services/insights/topics');
-const { parseCrossref, parseArxiv, parseKev, KEV_URLS } = require('../src/services/insights/sources');
+const { parseCrossref, parseArxiv, parseKev, rankCrossref, KEV_URLS } = require('../src/services/insights/sources');
 
 const DOMAIN = '@insights-test.local';
 
@@ -107,6 +107,24 @@ describe('ayrıştırıcılar', () => {
       moreAuthors: 1,
     });
     expect(items[0].authors).toEqual(['Ada Lovelace', 'Turing', 'C D', 'E F']);
+  });
+
+  test('Crossref sıralama: alakasız ve editöryal kayıtları eler, atfa göre sıralar', () => {
+    const mk = (title, citations) => ({ title, citations });
+    const items = [
+      mk('Editorial Board', 0),
+      mk('Appreciation to reviewers of 2025', 0),
+      mk('Marginalized context in information research', 50),
+      mk('Indexing in database systems', 3),
+      mk('Database system benchmarks', 10),
+      mk('Distributed database systems survey', 7),
+    ];
+    expect(rankCrossref(items, 'database systems', 8).map((a) => a.citations)).toEqual([10, 7, 3]);
+    // başlık eşleşmesi azsa ilgiye göre sıra korunur, editöryaller yine elenir
+    expect(rankCrossref(items, 'kuantum hesaplama', 2).map((a) => a.title)).toEqual([
+      'Marginalized context in information research',
+      'Indexing in database systems',
+    ]);
   });
 
   test('arXiv: Atom girdilerini okur, https bağlantısı verir', () => {
@@ -224,7 +242,7 @@ describe('GET /api/courses/:id/articles ve /developments', () => {
     expect(res.body.items[0]).toMatchObject({ title: 'A Survey of Intrusion & Detection', source: 'Crossref' });
     const url = new URL(f.mock.calls[0][0]);
     expect(url.searchParams.get('query.bibliographic')).toBe('cyber security');
-    expect(url.searchParams.get('filter')).toMatch(/type:journal-article,from-pub-date:\d{4}-01-01/);
+    expect(url.searchParams.get('filter')).toMatch(/type:journal-article,has-abstract:true,from-pub-date:\d{4}-01-01/);
   });
 
   test('ikinci istek önbellekten gelir', async () => {
