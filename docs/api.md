@@ -349,6 +349,22 @@ Yanıt `201`: `{ "course": Course }`
 
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 INVALID_JOIN_CODE`, `409 ALREADY_ENROLLED`
 
+### `GET /api/courses/catalog` — öğrenci
+
+Ders kataloğu: sistemdeki tüm dersler. Katılma kodu dönmez; her derste öğrencinin kayıtlı olup olmadığı `enrolled` alanıyla gelir. Sıralama: dönem (yeniden eskiye), ders kodu.
+
+Yanıt `200`: `{ "items": [ { "...": "Course", "enrolled": false } ] }`
+
+Hatalar: `401 UNAUTHORIZED`, `403 FORBIDDEN` (öğrenci olmayan)
+
+### `POST /api/courses/:id/enroll` — öğrenci
+
+Katalogdan tek tıkla kayıt; katılma kodu gerekmez. Gövde boş.
+
+Yanıt `201`: `{ "course": Course }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ALREADY_ENROLLED`
+
 ### `GET /api/courses/:id/students` — dersin eğitmeni, admin
 
 Yanıt `200`, ada göre sıralı:
