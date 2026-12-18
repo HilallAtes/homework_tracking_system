@@ -21,6 +21,7 @@ Ortak hata biçimi:
 - [Ödevler](#ödevler)
 - [Ek süre](#ek-süre)
 - [Teslimler](#teslimler)
+- [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
 - [Raporlar](#raporlar)
 - [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
@@ -140,6 +141,8 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 
 `latePenaltyApplied` puan cinsindendir ve not girilirken hesaplanır: teslim geçse `points × latePenaltyPercent / 100`, değilse `0`. `finalPoints = points − latePenaltyApplied`.
 
+`PUT /api/submissions/:id/grade`, `GET /api/assignments/:id/submissions` ve `GET /api/assignments/:id/my-submissions` yanıtlarındaki Grade nesnesinde ayrıca `rubricScores` dizisi bulunur: not rubrikle girildiyse ölçüt sırasıyla `[{ "criterionId": 5, "points": 40, "comment": "..." }]`, değilse `[]`. Ayrıntı: [Rubrik](#rubrik-dereceli-puanlama-anahtarı).
+
 ## Hata kodları
 
 Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandler` tarafından ortak biçime çevrilir. Arayüz kullanıcıya göstereceği metni `error.code` değerine göre seçer; `message` Türkçedir ve doğrudan gösterilebilir.
@@ -172,6 +175,7 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 | 409 | `ALREADY_PUBLISHED` | Ödev zaten yayında |
 | 409 | `HAS_SUBMISSIONS` | Teslim almış ödev silinemez |
 | 409 | `NOT_LATEST_VERSION` | Not yalnızca öğrencinin son teslim sürümüne girilebilir |
+| 409 | `RUBRIC_IN_USE` | Rubrikle not girilmiş; rubrik artık değiştirilemez |
 | 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
 | 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
 | 400 / 413 / 415 | `FILE_*`, `EMPTY_FILE`, ... | Dosya yükleme hataları — [aşağıdaki tablo](#dosya-yükleme-hata-kodları-13) |
@@ -441,7 +445,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ödev de)
 
 ### `PATCH /api/assignments/:id` — dersin eğitmeni
 
-İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir. `dueAt` gönderilirse gelecekte olmalıdır. Geç teslim kuralları (`latePolicy`, `lateWindowHours`, `latePenaltyPercent`) mevcut ve gönderilen değerler **birleştirilerek** doğrulanır; örneğin `penalty` → `closed` için aynı istekte `lateWindowHours: 0` ve `latePenaltyPercent: 0` da gönderilmelidir. Gövde boşsa ödev değişmeden `200` ile döner.
+İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir. `dueAt` gönderilirse gelecekte olmalıdır. Geç teslim kuralları (`latePolicy`, `lateWindowHours`, `latePenaltyPercent`) mevcut ve gönderilen değerler **birleştirilerek** doğrulanır; örneğin `penalty` → `closed` için aynı istekte `lateWindowHours: 0` ve `latePenaltyPercent: 0` da gönderilmelidir. Ödevin rubriği varsa `maxPoints` ölçüt puanlarının toplamından farklı bir değere çekilemez (`400 VALIDATION_ERROR`, `details[].path = "maxPoints"`); önce rubrik güncellenmelidir. Gövde boşsa ödev değişmeden `200` ile döner.
 
 Yanıt `200`: `{ "assignment": Assignment }`
 
@@ -559,6 +563,73 @@ Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
+## Rubrik (dereceli puanlama anahtarı)
+
+Eğitmen bir ödeve ölçütlerden oluşan bir rubrik ekleyebilir. Her ölçütün başlığı, isteğe bağlı açıklaması, azami puanı ve isteğe bağlı sıralı performans düzeyleri (ör. "Mükemmel: 60", "Yeterli: 40") vardır. Rubrik varsa not ölçüt bazında girilebilir; not, ölçüt puanlarının toplamıdır. Rubriği olmayan ödevlerde davranış değişmez.
+
+**Kural:** ölçütlerin `maxPoints` toplamı ödevin `maxPoints` değerine **eşit** olmalıdır (kuruş hassasiyetinde karşılaştırılır; `33.33 + 33.33 + 33.34 = 100` geçerlidir).
+
+**Rubric**
+
+```json
+{
+  "assignmentId": 12,
+  "totalPoints": 100,
+  "inUse": false,
+  "criteria": [
+    {
+      "id": 5,
+      "position": 0,
+      "title": "İçerik",
+      "description": "Gereksinimler eksiksiz mi?",
+      "maxPoints": 60,
+      "levels": [{ "label": "Mükemmel", "points": 60 }, { "label": "Yeterli", "points": 40 }]
+    },
+    { "id": 6, "position": 1, "title": "Biçim", "description": "", "maxPoints": 40, "levels": [] }
+  ]
+}
+```
+
+- Rubrik yoksa `criteria: []`, `totalPoints: 0`.
+- `inUse`: bu rubrikle en az bir not girildiyse `true`; o andan sonra rubrik değiştirilemez.
+- `levels` yalnızca yol göstericidir; eğitmen ölçüte `0 ≤ puan ≤ maxPoints` aralığında herhangi bir puan verebilir.
+
+### `GET /api/assignments/:id/rubric` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "rubric": Rubric }`. Öğrenci yalnızca yayındaki ödevin rubriğini görür.
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ödev de)
+
+### `PUT /api/assignments/:id/rubric` — dersin eğitmeni
+
+Rubriğin **tamamını** değiştirir (ölçütler yeniden oluşturulur, `id`'leri değişir). Boş dizi rubriği kaldırır.
+
+İstek:
+
+```json
+{
+  "criteria": [
+    { "title": "İçerik", "description": "Gereksinimler eksiksiz mi?", "maxPoints": 60,
+      "levels": [{ "label": "Mükemmel", "points": 60 }, { "label": "Yeterli", "points": 40 }] },
+    { "title": "Biçim", "maxPoints": 40 }
+  ]
+}
+```
+
+| Alan | Kural |
+|---|---|
+| `criteria` | En fazla 50 ölçüt; sıra dizideki sıradır |
+| `title` | Boş olamaz, en fazla 200 karakter |
+| `description` | İsteğe bağlı, en fazla 1000 karakter |
+| `maxPoints` | `> 0`, en fazla 2 ondalık; toplamları ödevin `maxPoints` değerine eşit olmalı (`details[].path = "criteria"`) |
+| `levels` | İsteğe bağlı, en fazla 10 düzey; `label` boş olamaz (≤ 100 karakter), `0 ≤ points ≤ ölçüt maxPoints` |
+
+Yanıt `200`: `{ "rubric": Rubric }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 RUBRIC_IN_USE` (rubrikle not girilmiş)
+
+Veritabanı: `rubric_criteria` (ödev silinince silinir) ve `grade_rubric_scores` (not ya da ölçüt silinince silinir) tabloları, migration `1797700000000_rubrics.sql`.
+
 ## Notlar ve geri bildirim
 
 ### `PUT /api/submissions/:id/grade` — dersin eğitmeni
@@ -574,6 +645,23 @@ Yanıt `201` (ilk not) veya `200` (güncelleme):
 ```
 
 `previousPoints` ilk notta `null`'dır; arayüz "güncellendi" etiketini buna göre gösterir.
+
+**Rubrikle notlandırma:** ödevin rubriği varsa `points` yerine (ya da yanında) `rubricScores` gönderilebilir:
+
+```json
+{
+  "rubricScores": [
+    { "criterionId": 5, "points": 40, "comment": "Kullanım senaryoları eksik" },
+    { "criterionId": 6, "points": 35.5 }
+  ]
+}
+```
+
+- Rubrikteki **her ölçüt tam bir kez** puanlanmalıdır; `0 ≤ points ≤ ölçüt maxPoints`, en fazla 2 ondalık; `comment` isteğe bağlı (≤ 1000 karakter).
+- Not puanı ölçüt puanlarının toplamıdır. `points` de gönderilirse toplamla aynı olmalıdır (`details[].path = "points"`). Geç teslim cezası bu toplam üzerinden aynı kuralla hesaplanır.
+- Hatalı ölçüt `details[].path` ile işaretlenir: `rubricScores.0.points`, `rubricScores.1.criterionId`, eksik ölçüt için `rubricScores`. Rubriği olmayan ödevde `rubricScores` gönderilirse `400` (`path = "rubricScores"`).
+- Rubrikle girilmiş not daha sonra yalnızca `points` ile güncellenirse ölçüt puanları silinir (`rubricScores: []`).
+- Yanıttaki Grade nesnesinde `rubricScores` döner; öğrenci kendi ölçüt puanlarını `GET /api/assignments/:id/my-submissions` ile görür.
 
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_LATEST_VERSION`
 
