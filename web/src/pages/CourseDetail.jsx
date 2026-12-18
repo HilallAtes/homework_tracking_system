@@ -4,6 +4,7 @@ import { ArrowLeft, ClipboardCheck, Download, Paperclip, Pencil, Plus, Send, Tra
 import { services, getErrorMessage, toast } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
+import CourseInsights from '../components/CourseInsights';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '../lib/format';
@@ -245,6 +246,8 @@ export default function CourseDetail() {
           )}
         </div>
       )}
+
+      <CourseInsights courseId={course.id} />
 
       {role !== 'student' && (
         <div className="card">

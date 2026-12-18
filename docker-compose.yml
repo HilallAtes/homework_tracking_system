@@ -23,6 +23,8 @@ services:
       API_PORT: 3000
       JWT_SECRET: ${JWT_SECRET}
       STORAGE_DIR: /app/storage
+      INSIGHTS_DISABLED: ${INSIGHTS_DISABLED:-false}
+      CROSSREF_MAILTO: ${CROSSREF_MAILTO:-}
       # E-posta: SMTP_HOST boşsa gönderilmez, API loguna yazılır
       APP_URL: ${APP_URL:-http://localhost:8080}
       SMTP_HOST: ${SMTP_HOST:-}
