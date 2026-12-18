@@ -56,7 +56,7 @@ async function authenticate(req, res, next) {
   }
 
   const { rows } = await pool.query(
-    `SELECT id, email, full_name, role, is_active, created_at
+    `SELECT id, email, full_name, role, is_active, created_at, password_changed_at
      FROM users
      WHERE id = $1`,
     [userId],
@@ -65,6 +65,13 @@ async function authenticate(req, res, next) {
   const user = rows[0];
   if (!user || !user.is_active) {
     throw new AppError(401, 'UNAUTHORIZED', 'Oturum geçersiz veya hesap pasifleştirilmiş');
+  }
+
+  // Şifre değiştiyse (ör. "şifremi unuttum" ile) daha önce açılmış oturumlar kapanır.
+  // JWT iat saniye hassasiyetindedir; aynı saniyede verilen token geçerli sayılır.
+  if (user.password_changed_at && Number(payload.iat)
+    < Math.floor(new Date(user.password_changed_at).getTime() / 1000)) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Şifreniz değiştirildi, lütfen tekrar giriş yapın');
   }
 
   req.user = formatUser(user);

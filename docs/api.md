@@ -160,6 +160,7 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | Gövde, sorgu parametresi ya da yol parametresi şemaya uymuyor |
 | 401 | `UNAUTHORIZED` | Token yok, geçersiz, süresi dolmuş ya da hesap pasifleştirilmiş |
+| 400 | `INVALID_RESET_TOKEN` | Şifre sıfırlama bağlantısı geçersiz, kullanılmış ya da süresi dolmuş |
 | 401 | `INVALID_CREDENTIALS` | Girişte e-posta veya şifre yanlış (hangisinin yanlış olduğu söylenmez) |
 | 403 | `ACCOUNT_DISABLED` | Pasif hesapla giriş denendi |
 | 403 | `FORBIDDEN` | Rol uymuyor ya da kaynak başkasına ait |
@@ -178,7 +179,7 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 
 ## Kimlik doğrulama
 
-Token bir JWT'dir; içinde `sub` (kullanıcı id), `role` ve `exp` bulunur. Süresi 8 saattir (`JWT_EXPIRES_IN`). Rol değişikliği ya da pasifleştirme, `authenticate` kullanıcıyı her istekte veritabanından okuduğu için hemen geçerli olur.
+Token bir JWT'dir; içinde `sub` (kullanıcı id), `role`, `iat` ve `exp` bulunur. Süresi 8 saattir (`JWT_EXPIRES_IN`). Rol değişikliği ya da pasifleştirme, `authenticate` kullanıcıyı her istekte veritabanından okuduğu için hemen geçerli olur. Şifre "şifremi unuttum" ile değiştirilince, değişiklikten önce verilmiş token'lar `401 UNAUTHORIZED` alır.
 
 ### `POST /api/auth/register` — herkes
 
@@ -219,6 +220,47 @@ Hatalar: `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`, `403 ACCOUNT_DISABLE
 Yanıt `200`: `{ "user": User }`
 
 Hatalar: `401 UNAUTHORIZED`
+
+### `POST /api/auth/forgot-password` — herkes
+
+Şifre sıfırlama bağlantısını e-postayla gönderir.
+
+İstek: `{ "email": "ali.yilmaz@ogr.edu.tr" }`
+
+Yanıt her zaman `200` ve aynıdır; hesap olup olmadığı bu uçla öğrenilemez:
+
+```json
+{ "message": "Bu e-posta adresiyle kayıtlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi." }
+```
+
+- Hesap varsa ve aktifse `APP_URL/reset-password?token=...` bağlantısı gönderilir. Pasif hesaba gönderilmez.
+- Token 32 rastgele bayttır (base64url). Veritabanında yalnızca SHA-256 özeti saklanır (`password_reset_tokens`).
+- Bağlantı `RESET_TOKEN_TTL_MINUTES` (varsayılan 30) dakika geçerlidir. Yeni bağlantı istenince öncekiler geçersiz olur.
+- Aynı hesaba `RESET_REQUEST_COOLDOWN_SECONDS` (varsayılan 60) saniye içinde ikinci e-posta gönderilmez.
+
+Hatalar: `400 VALIDATION_ERROR`
+
+### `POST /api/auth/reset-password` — herkes
+
+İstek: `{ "token": "e-postadaki token", "password": "yeniSifre123" }` (`password` en az 8 karakter)
+
+Yanıt `200`: `{ "message": "Şifreniz güncellendi. Yeni şifrenizle giriş yapabilirsiniz." }`. Oturum açılmaz; kullanıcı yeni şifreyle giriş yapar.
+
+Token tek kullanımlıktır. Aynı token ile eşzamanlı iki istekten yalnızca biri başarılı olur. Başarılı sıfırlama kullanıcının bekleyen diğer bağlantılarını da kapatır.
+
+Hatalar: `400 VALIDATION_ERROR`, `400 INVALID_RESET_TOKEN` (yanlış, kullanılmış, süresi dolmuş token ya da pasif hesap)
+
+### E-posta gönderimi
+
+Ortak modül `api/src/mail/mailer.js`. Taşıyıcı ortam değişkenlerine göre seçilir:
+
+| Durum | Ne olur |
+|---|---|
+| `SMTP_HOST` tanımlı | Gerçek SMTP ile gönderilir (`SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) |
+| `SMTP_HOST` yok | Gönderilmez; alıcı, konu ve metin API loguna yazılır (geliştirmede sıfırlama bağlantısı buradan kopyalanır) |
+| `NODE_ENV=test` | Bellek içi kutuya yazılır; testler `outbox` dizisine bakar |
+
+`sendMail` hata fırlatmaz; e-posta gönderilemezse ana işlem etkilenmez, hata loglanır.
 
 ## Sunucu saati
 
@@ -809,6 +851,8 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 `PATCH /api/notifications/:id/read` → `200 { "notification": Notification }`. Zaten okunmuşsa `readAt` değişmez. Başkasının bildirimi `403 FORBIDDEN`, olmayan `404 NOT_FOUND`.
 
 `PATCH /api/notifications/read-all` → `200 { "updated": 3 }` (okundu yapılan bildirim sayısı)
+
+**Teslim hatırlatması e-postası.** Saatlik iş (`api/src/notifications/cron.js`) bir öğrenciye `deadline_reminder` bildirimi yazdığında aynı öğrenciye e-posta da gönderir: ders, ödev adı, son teslim (Türkiye saati, `MAIL_TIMEZONE`) ve ödev bağlantısı (`APP_URL/assignments/:id`). Bildirimin "aynı ödev için bir kez" kuralı e-postayı da kapsar. `REMINDER_EMAILS_ENABLED=false` yalnızca e-postayı kapatır, uygulama içi bildirim sürer.
 
 ## Dosya yükleme hata kodları (#13)
 

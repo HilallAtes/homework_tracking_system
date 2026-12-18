@@ -1,5 +1,6 @@
 const { pool } = require('../src/db');
 const { sendDeadlineReminders, startCron } = require('../src/notifications/cron');
+const { outbox, clearOutbox } = require('../src/mail/mailer');
 
 const DOMAIN = '@cron-test.local';
 const NOW = new Date('2026-11-01T12:00:00.000Z');
@@ -40,6 +41,7 @@ let ayse;
 
 beforeEach(async () => {
   await cleanup();
+  clearOutbox();
   const instructor = await createUser('egitmen', { role: 'instructor' });
   ali = await createUser('ali');
   ayse = await createUser('ayse');
@@ -107,6 +109,37 @@ test('birden fazla ödev ayrı ayrı bildirilir', async () => {
   await createAssignment(hours(3), { title: 'Ödev A' });
   await createAssignment(hours(20), { title: 'Ödev B' });
   expect(await sendDeadlineReminders(NOW)).toBe(4);
+});
+
+const mailsTo = () => outbox.map((m) => m.to).sort();
+
+test('bildirimle birlikte teslim etmemiş öğrencilere e-posta hatırlatması gider', async () => {
+  const a = await createAssignment(hours(10), { title: 'Ödev 1' });
+  await pool.query(
+    'INSERT INTO submissions (assignment_id, student_id) VALUES ($1, $2)', [a.id, ayse.id]);
+  await sendDeadlineReminders(NOW);
+  expect(mailsTo()).toEqual([`ali${DOMAIN}`]);
+  expect(outbox[0].subject).toBe('Teslime 24 saatten az kaldı: Ödev 1');
+  expect(outbox[0].text).toContain('CRONTEST Ders');
+  expect(outbox[0].text).toContain(`/assignments/${a.id}`);
+});
+
+test('e-posta hatırlatması aynı ödev için ikinci kez gitmez', async () => {
+  await createAssignment(hours(10));
+  await sendDeadlineReminders(NOW);
+  await sendDeadlineReminders(hours(1));
+  expect(mailsTo()).toEqual([`ali${DOMAIN}`, `ayse${DOMAIN}`]);
+});
+
+test('REMINDER_EMAILS_ENABLED=false iken yalnızca uygulama içi bildirim gider', async () => {
+  process.env.REMINDER_EMAILS_ENABLED = 'false';
+  try {
+    await createAssignment(hours(10));
+    expect(await sendDeadlineReminders(NOW)).toBe(2);
+    expect(outbox).toHaveLength(0);
+  } finally {
+    delete process.env.REMINDER_EMAILS_ENABLED;
+  }
 });
 
 test('startCron saat başı zamanlanmış bir görev döner', async () => {

@@ -7,6 +7,8 @@ import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 import AdminUsers from './pages/AdminUsers';
 import Courses from './pages/Courses';
 import CourseDetail from './pages/CourseDetail';
@@ -119,6 +121,16 @@ export default function App() {
               </GuestOnly>
             }
           />
+          <Route
+            path="/forgot-password"
+            element={
+              <GuestOnly>
+                <ForgotPassword />
+              </GuestOnly>
+            }
+          />
+          {/* E-postadaki bağlantı oturum açıkken de çalışır; başarıda oturum kapanır */}
+          <Route path="/reset-password" element={<ResetPassword />} />
 
           {/* Giriş gerektiren alan */}
           <Route

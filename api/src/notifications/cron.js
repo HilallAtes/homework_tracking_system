@@ -1,6 +1,8 @@
 const cron = require('node-cron');
 const { pool } = require('../db');
 const { notify } = require('./notify');
+const { sendMail } = require('../mail/mailer');
+const { deadlineReminderEmail } = require('../mail/templates');
 
 const REMINDER_WINDOW_HOURS = 24;
 
@@ -8,7 +10,7 @@ function log(...args) {
   if (process.env.NODE_ENV !== 'test') console.log('[cron]', ...args);
 }
 
-// "Teslime 24 saat kaldı" bildirimi (#25).
+// "Teslime 24 saat kaldı" bildirimi (#25) ve aynı içerikte e-posta hatırlatması.
 // Teslim tarihi (now, now + 24 saat] aralığına düşen yayındaki ödevlerde, derse kayıtlı,
 // aktif ve henüz hiç teslim yapmamış öğrencilere gider. Daha önce bu ödev için hatırlatma
 // almış öğrenci atlanır; aynı işi iki kez çalıştırmak ikinci bildirim üretmez
@@ -17,8 +19,10 @@ function log(...args) {
 // Döner: gönderilen bildirim sayısı.
 async function sendDeadlineReminders(now = new Date(), { db = pool } = {}) {
   const { rows } = await db.query(
-    `SELECT a.id, a.title, array_agg(e.student_id ORDER BY e.student_id) AS student_ids
+    `SELECT a.id, a.title, a.due_at, c.code AS course_code, c.name AS course_name,
+            array_agg(e.student_id ORDER BY e.student_id) AS student_ids
      FROM assignments a
+     JOIN courses c ON c.id = a.course_id
      JOIN enrollments e ON e.course_id = a.course_id
      JOIN users u ON u.id = e.student_id AND u.is_active
      WHERE a.is_published
@@ -29,15 +33,43 @@ async function sendDeadlineReminders(now = new Date(), { db = pool } = {}) {
        AND NOT EXISTS (
          SELECT 1 FROM notifications n
          WHERE n.kind = 'deadline_reminder' AND n.related_id = a.id AND n.user_id = e.student_id)
-     GROUP BY a.id, a.title`,
+     GROUP BY a.id, a.title, a.due_at, c.code, c.name`,
     [now, REMINDER_WINDOW_HOURS],
   );
 
   let sent = 0;
   for (const a of rows) {
-    sent += await notify(a.student_ids, 'deadline_reminder', `Teslime 24 saatten az kaldı: ${a.title}`, a.id, { db });
+    const count = await notify(a.student_ids, 'deadline_reminder', `Teslime 24 saatten az kaldı: ${a.title}`, a.id, { db });
+    sent += count;
+    // Bildirim yazıldıysa aynı öğrencilere e-posta da gider. Bildirimin "bir kez" kuralı
+    // e-postayı da tekrardan korur: bir sonraki çalıştırmada bu öğrenciler sorguya girmez.
+    if (count > 0 && emailsEnabled()) await emailReminders(a, { db });
   }
   return sent;
+}
+
+function emailsEnabled() {
+  return process.env.REMINDER_EMAILS_ENABLED !== 'false';
+}
+
+// E-posta hatası bildirimi ya da diğer öğrencileri etkilemez (sendMail hata fırlatmaz).
+async function emailReminders(assignment, { db = pool } = {}) {
+  const { rows: students } = await db.query(
+    'SELECT email, full_name FROM users WHERE id = ANY($1::int[]) AND is_active',
+    [assignment.student_ids],
+  );
+  for (const s of students) {
+    const mail = deadlineReminderEmail({
+      fullName: s.full_name,
+      assignmentId: assignment.id,
+      title: assignment.title,
+      courseCode: assignment.course_code,
+      courseName: assignment.course_name,
+      dueAt: assignment.due_at,
+    });
+    await sendMail({ to: s.email, subject: mail.subject, text: mail.text, html: mail.html });
+  }
+  return students.length;
 }
 
 // Her saat başı çalışır. index.js açılışta bir kez çağırır; testlerde başlatılmaz.
