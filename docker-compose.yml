@@ -23,6 +23,8 @@ services:
       API_PORT: 3000
       JWT_SECRET: ${JWT_SECRET}
       STORAGE_DIR: /app/storage
+      INSIGHTS_DISABLED: ${INSIGHTS_DISABLED:-false}
+      CROSSREF_MAILTO: ${CROSSREF_MAILTO:-}
     ports:
       - "${API_PORT:-3000}:3000"
     volumes:

@@ -102,6 +102,8 @@ export const services = {
   createCourse: (payload) => data(api.post('/courses', payload)),
   joinCourse: (joinCode) => data(api.post('/courses/join', { joinCode })),
   getCourseStudents: (id) => data(api.get(`/courses/${id}/students`)),
+  getCourseArticles: (id) => data(api.get(`/courses/${id}/articles`)),
+  getCourseDevelopments: (id) => data(api.get(`/courses/${id}/developments`)),
 
   // Ödevler
   getCourseAssignments: (courseId) => data(api.get(`/courses/${courseId}/assignments`)),
