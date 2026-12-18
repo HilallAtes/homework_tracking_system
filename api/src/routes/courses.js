@@ -202,6 +202,63 @@ router.post(
   },
 );
 
+// Ders kataloğu: öğrenci tüm dersleri görür, kayıtlı olduklarını "enrolled" ile ayırt eder.
+// Katılma kodu dönmez; kayıt POST /:id/enroll ile tek tıkla yapılır.
+router.get('/catalog', authenticate, requireRole('student'), async (req, res) => {
+  const { rows } = await pool.query(
+    `
+    ${COURSE_SELECT_SQL}
+    GROUP BY c.id, u.full_name
+    ORDER BY c.term DESC, c.code ASC, c.id ASC
+    `,
+  );
+  const { rows: mine } = await pool.query(
+    'SELECT course_id FROM enrollments WHERE student_id = $1',
+    [req.user.id],
+  );
+  const enrolledIds = new Set(mine.map((r) => r.course_id));
+  res.status(200).json({
+    items: rows.map((row) => ({ ...formatCourse(row, req.user), enrolled: enrolledIds.has(row.id) })),
+  });
+});
+
+router.post(
+  '/:id/enroll',
+  authenticate,
+  requireRole('student'),
+  validate({ params: idParamSchema }),
+  async (req, res) => {
+    const courseId = req.params.id;
+    const { rowCount } = await pool.query('SELECT 1 FROM courses WHERE id = $1', [courseId]);
+    if (rowCount === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Ders bulunamadı');
+    }
+
+    try {
+      await pool.query(
+        'INSERT INTO enrollments (course_id, student_id) VALUES ($1, $2)',
+        [courseId, req.user.id],
+      );
+    } catch (err) {
+      if (err && err.code === '23505') {
+        throw new AppError(409, 'ALREADY_ENROLLED', 'Bu derse zaten kayıtlısınız');
+      }
+      throw err;
+    }
+
+    const { rows: courseRows } = await pool.query(
+      `
+      ${COURSE_SELECT_SQL}
+      WHERE c.id = $1
+      GROUP BY c.id, u.full_name
+      `,
+      [courseId],
+    );
+
+    res.status(201).json({ course: formatCourse(courseRows[0], req.user) });
+  },
+);
+
 router.get('/:id', authenticate, validate({ params: idParamSchema }), async (req, res) => {
   const courseId = req.params.id;
 

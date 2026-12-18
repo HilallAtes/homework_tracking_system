@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, KeyRound, Plus, Users } from 'lucide-react';
+import { BookOpen, KeyRound, Library, Plus, Users } from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Spinner from '../components/Spinner';
@@ -83,22 +83,27 @@ export default function Courses() {
         </div>
 
         {role === 'student' && (
-          <form onSubmit={join} className="flex w-full gap-2 sm:w-auto" data-testid="join-form">
-            <div className="relative min-w-0 flex-1">
-              <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                className="input !pl-9 uppercase"
-                placeholder="Katılma kodu"
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value)}
-                required
-                data-testid="join-code"
-              />
-            </div>
-            <button className="btn btn-primary shrink-0" disabled={busy} data-testid="join-submit">
-              Derse Katıl
-            </button>
-          </form>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <Link to="/catalog" className="btn btn-secondary shrink-0" data-testid="open-catalog">
+              <Library className="h-4 w-4" /> Ders Kataloğu
+            </Link>
+            <form onSubmit={join} className="flex w-full gap-2 sm:w-auto" data-testid="join-form">
+              <div className="relative min-w-0 flex-1">
+                <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  className="input !pl-9 uppercase"
+                  placeholder="Katılma kodu"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  required
+                  data-testid="join-code"
+                />
+              </div>
+              <button className="btn btn-primary shrink-0" disabled={busy} data-testid="join-submit">
+                Derse Katıl
+              </button>
+            </form>
+          </div>
         )}
 
         {role === 'instructor' && (
@@ -164,9 +169,17 @@ export default function Courses() {
       {courses.length === 0 ? (
         <div className="card py-12 text-center text-slate-500">
           <BookOpen className="mx-auto mb-3 h-10 w-10 text-slate-300" />
-          {role === 'student'
-            ? 'Henüz bir derse kayıtlı değilsiniz. Yukarıdan katılma kodu ile katılın.'
-            : 'Henüz ders bulunmuyor.'}
+          {role === 'student' ? (
+            <>
+              Henüz bir derse kayıtlı değilsiniz.{' '}
+              <Link to="/catalog" className="font-medium text-indigo-700 hover:underline">
+                Ders Kataloğu
+              </Link>
+              &apos;ndan seçerek ya da yukarıdan katılma kodu ile katılın.
+            </>
+          ) : (
+            'Henüz ders bulunmuyor.'
+          )}
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="course-list">

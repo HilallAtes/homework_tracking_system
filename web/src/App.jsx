@@ -11,6 +11,7 @@ import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import AdminUsers from './pages/AdminUsers';
 import Courses from './pages/Courses';
+import CourseCatalog from './pages/CourseCatalog';
 import CourseDetail from './pages/CourseDetail';
 import Notifications from './pages/Notifications';
 import AssignmentDetail from './pages/AssignmentDetail';
@@ -149,6 +150,7 @@ export default function App() {
             <Route element={<ProtectedRoute roles={['student']} />}>
               <Route path="/assignments/:id" element={<AssignmentDetail />} />
               <Route path="/report" element={<StudentReport />} />
+              <Route path="/catalog" element={<CourseCatalog />} />
             </Route>
 
             {/* Sadece eğitmen */}

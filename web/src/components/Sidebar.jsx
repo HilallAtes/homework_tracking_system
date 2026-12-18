@@ -1,10 +1,11 @@
 import { NavLink } from 'react-router-dom';
-import { BarChart3, Bell, BookOpen, ClipboardCheck, LayoutDashboard, Users, X } from 'lucide-react';
+import { BarChart3, Bell, BookOpen, ClipboardCheck, LayoutDashboard, Library, Users, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const LINKS = {
   student: [
     { to: '/courses', label: 'Derslerim', icon: BookOpen },
+    { to: '/catalog', label: 'Ders Kataloğu', icon: Library },
     { to: '/report', label: 'Karnem', icon: BarChart3 },
     { to: '/notifications', label: 'Bildirimler', icon: Bell },
   ],

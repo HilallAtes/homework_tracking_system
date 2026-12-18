@@ -426,6 +426,98 @@ describe('Ders uçları (/api/courses)', () => {
     });
   });
 
+  describe('GET /api/courses/catalog ve POST /api/courses/:id/enroll', () => {
+    test('öğrenci tüm dersleri katılma kodu olmadan, kayıt durumuyla görür', async () => {
+      const instructor = await createUser({ email: 'inst-cat@crs-test.local', fullName: 'Dr. Can', role: 'instructor' });
+      const student = await createUser({ email: 'stu-cat@crs-test.local', role: 'student' });
+      const c1 = await createCourse({ instructorId: instructor.id, code: 'CRSTEST301', joinCode: 'CAT301XA' });
+      const c2 = await createCourse({ instructorId: instructor.id, code: 'CRSTEST302', joinCode: 'CAT302XA' });
+      await pool.query('INSERT INTO enrollments (course_id, student_id) VALUES ($1, $2)', [c1.id, student.id]);
+
+      const res = await request(app)
+        .get('/api/courses/catalog')
+        .set('Authorization', `Bearer ${signToken(student).token}`);
+
+      expect(res.status).toBe(200);
+      const mine = res.body.items.filter((c) => c.code.startsWith('CRSTEST3'));
+      expect(mine.map((c) => c.code)).toEqual(['CRSTEST301', 'CRSTEST302']);
+      expect(mine.find((c) => c.id === c1.id)).toMatchObject({ enrolled: true, studentCount: 1 });
+      expect(mine.find((c) => c.id === c2.id)).toMatchObject({
+        enrolled: false,
+        studentCount: 0,
+        instructor: { id: instructor.id, fullName: 'Dr. Can' },
+      });
+      res.body.items.forEach((c) => expect(c.joinCode).toBeUndefined());
+    });
+
+    test('katalog yalnızca öğrenciye açık: eğitmen/admin 403, token yoksa 401', async () => {
+      const instructor = await createUser({ email: 'inst-cat2@crs-test.local', role: 'instructor' });
+      const admin = await createUser({ email: 'adm-cat2@crs-test.local', role: 'admin' });
+
+      const instRes = await request(app)
+        .get('/api/courses/catalog')
+        .set('Authorization', `Bearer ${signToken(instructor).token}`);
+      expect(instRes.status).toBe(403);
+
+      const adminRes = await request(app)
+        .get('/api/courses/catalog')
+        .set('Authorization', `Bearer ${signToken(admin).token}`);
+      expect(adminRes.status).toBe(403);
+
+      const anonRes = await request(app).get('/api/courses/catalog');
+      expect(anonRes.status).toBe(401);
+    });
+
+    test('öğrenci katalogdan kodsuz kaydolur → 201; ikinci kez 409, olmayan ders 404', async () => {
+      const instructor = await createUser({ email: 'inst-enr@crs-test.local', role: 'instructor' });
+      const student = await createUser({ email: 'stu-enr@crs-test.local', role: 'student' });
+      const course = await createCourse({ instructorId: instructor.id, code: 'CRSTEST311', joinCode: 'ENR311XA' });
+      const token = signToken(student).token;
+
+      const res = await request(app)
+        .post(`/api/courses/${course.id}/enroll`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(201);
+      expect(res.body.course).toMatchObject({ id: course.id, code: 'CRSTEST311', studentCount: 1 });
+      expect(res.body.course.joinCode).toBeUndefined();
+
+      // Kayıt sonrası ders "Derslerim"de ve detayda erişilebilir
+      const listRes = await request(app).get('/api/courses').set('Authorization', `Bearer ${token}`);
+      expect(listRes.body.items.map((c) => c.id)).toContain(course.id);
+      const detailRes = await request(app).get(`/api/courses/${course.id}`).set('Authorization', `Bearer ${token}`);
+      expect(detailRes.status).toBe(200);
+
+      const dupRes = await request(app)
+        .post(`/api/courses/${course.id}/enroll`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(dupRes.status).toBe(409);
+      expect(dupRes.body.error.code).toBe('ALREADY_ENROLLED');
+
+      const missingRes = await request(app)
+        .post('/api/courses/999999999/enroll')
+        .set('Authorization', `Bearer ${token}`);
+      expect(missingRes.status).toBe(404);
+      expect(missingRes.body.error.code).toBe('NOT_FOUND');
+    });
+
+    test('eğitmen katalogdan kaydolamaz → 403, geçersiz kimlik → 400', async () => {
+      const instructor = await createUser({ email: 'inst-enr2@crs-test.local', role: 'instructor' });
+      const student = await createUser({ email: 'stu-enr2@crs-test.local', role: 'student' });
+      const course = await createCourse({ instructorId: instructor.id, code: 'CRSTEST312', joinCode: 'ENR312XA' });
+
+      const forbiddenRes = await request(app)
+        .post(`/api/courses/${course.id}/enroll`)
+        .set('Authorization', `Bearer ${signToken(instructor).token}`);
+      expect(forbiddenRes.status).toBe(403);
+
+      const badIdRes = await request(app)
+        .post('/api/courses/abc/enroll')
+        .set('Authorization', `Bearer ${signToken(student).token}`);
+      expect(badIdRes.status).toBe(400);
+      expect(badIdRes.body.error.code).toBe('VALIDATION_ERROR');
+    });
+  });
+
   describe('POST /api/courses/join', () => {
     test('öğrenci katılma koduyla (küçük/büyük harf duyarsız) derse kaydolur → 201 ve joinCode dönmez', async () => {
       const instructor = await createUser({ email: 'inst-join@crs-test.local', fullName: 'Dr. Ayşe', role: 'instructor' });
