@@ -89,6 +89,8 @@ export const services = {
   login: (email, password) => data(api.post('/auth/login', { email, password })),
   register: (payload) => data(api.post('/auth/register', payload)),
   me: () => data(api.get('/auth/me')),
+  forgotPassword: (email) => data(api.post('/auth/forgot-password', { email })),
+  resetPassword: (token, password) => data(api.post('/auth/reset-password', { token, password })),
   getServerTime: () => data(api.get('/time')),
 
   // Admin

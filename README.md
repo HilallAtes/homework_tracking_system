@@ -97,6 +97,8 @@ cp .env.example .env
 # .env: POSTGRES_PASSWORD ve JWT_SECRET'i değiştirin, SERVER_NAME=odev.ornek.edu.tr ekleyin
 ```
 
+E-posta (şifremi unuttum ve teslim hatırlatması) için `.env`'de `APP_URL=https://odev.ornek.edu.tr` ve SMTP bilgilerini (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`) doldurun. `SMTP_HOST` boş kalırsa uygulama çalışır ama e-posta gitmez; içerik `docker compose logs api` çıktısına yazılır. Ayrıntı: [docs/api.md › E-posta gönderimi](docs/api.md#e-posta-gönderimi).
+
 İlk sertifika (80 portu boşken, bir kez):
 
 ```bash

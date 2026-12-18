@@ -23,6 +23,16 @@ services:
       API_PORT: 3000
       JWT_SECRET: ${JWT_SECRET}
       STORAGE_DIR: /app/storage
+      # E-posta: SMTP_HOST boşsa gönderilmez, API loguna yazılır
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-Ödev Takip Sistemi <no-reply@odev-takip.local>}
+      RESET_TOKEN_TTL_MINUTES: ${RESET_TOKEN_TTL_MINUTES:-30}
+      REMINDER_EMAILS_ENABLED: ${REMINDER_EMAILS_ENABLED:-true}
     ports:
       - "${API_PORT:-3000}:3000"
     volumes:

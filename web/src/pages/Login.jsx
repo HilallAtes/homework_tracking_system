@@ -52,9 +52,18 @@ export default function Login() {
             />
           </div>
           <div>
-            <label className="label" htmlFor="password">
-              Şifre
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="label" htmlFor="password">
+                Şifre
+              </label>
+              <Link
+                to="/forgot-password"
+                className="mb-1 text-xs font-medium text-indigo-600 hover:underline"
+                data-testid="forgot-password-link"
+              >
+                Şifremi unuttum
+              </Link>
+            </div>
             <input
               id="password"
               type="password"
