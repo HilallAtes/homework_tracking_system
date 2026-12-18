@@ -145,6 +145,9 @@ export const services = {
   // Raporlar
   getMyAverage: (courseId) => data(api.get(`/courses/${courseId}/my-average`)),
   getCourseStats: (courseId) => data(api.get(`/courses/${courseId}/stats`)),
+  getAssignmentGradeStats: (id) => data(api.get(`/assignments/${id}/grade-stats`)),
+  getAssignmentSimilarity: (id, threshold) =>
+    data(api.get(`/assignments/${id}/similarity`, { params: { threshold }, timeout: 120000 })),
   downloadGradebook: (courseId, code) =>
     downloadFile(`/courses/${courseId}/gradebook.csv`, `${code}-not-cizelgesi.csv`),
 

@@ -5,6 +5,8 @@ import { services, getErrorMessage, toast } from '../api/client';
 import ExtensionModal from '../components/ExtensionModal';
 import FeedbackThread from '../components/FeedbackThread';
 import GradeForm from '../components/GradeForm';
+import GradeStatsCard from '../components/GradeStatsCard';
+import SimilarityPanel from '../components/SimilarityPanel';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate, fmtSize } from '../lib/format';
@@ -90,6 +92,7 @@ function GradingTable({ assignmentId }) {
   const [error, setError] = useState('');
   const [extRow, setExtRow] = useState(null);
   const [openFeedback, setOpenFeedback] = useState(null);
+  const [reloads, setReloads] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -99,6 +102,7 @@ function GradingTable({ assignmentId }) {
       ]);
       setAssignment(a);
       setItems(list);
+      setReloads((n) => n + 1);
       setError('');
     } catch (e) {
       setError(getErrorMessage(e));
@@ -155,6 +159,9 @@ function GradingTable({ assignmentId }) {
           <option value="late">Geç teslim</option>
         </select>
       </div>
+
+      <GradeStatsCard assignmentId={assignment.id} refreshKey={reloads} />
+      <SimilarityPanel assignmentId={assignment.id} />
 
       <div className="space-y-3">
         {items.length === 0 && (

@@ -21,15 +21,20 @@ async function getCourseStats(db, courseId, now = new Date()) {
     db.query('SELECT COUNT(*)::int AS count FROM enrollments WHERE course_id = $1', [courseId]),
     getClassAverage(db, courseId),
     getCourseAverages(db, courseId),
-    // Öğrencinin son sürümüne göre: teslim sayısı (geçler dahil) ve geç sayısı
+    // Öğrencinin son sürümüne göre: teslim sayısı (geçler dahil), geç sayısı,
+    // notlanan sayısı ve ceza sonrası notların azami puana göre yüzde ortalaması
     db.query(
       `SELECT a.id, a.title, a.due_at,
               COUNT(l.id)::int AS submitted_count,
-              COUNT(l.id) FILTER (WHERE l.is_late)::int AS late_count
+              COUNT(l.id) FILTER (WHERE l.is_late)::int AS late_count,
+              COUNT(l.grade_id)::int AS graded_count,
+              ROUND(AVG((l.points - l.late_penalty_applied) * 100.0 / a.max_points), 2) AS average_percent
          FROM assignments a
          LEFT JOIN enrollments e ON e.course_id = a.course_id
          LEFT JOIN LATERAL (
-           SELECT s.id, s.is_late FROM submissions s
+           SELECT s.id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied
+             FROM submissions s
+             LEFT JOIN grades g ON g.submission_id = s.id
             WHERE s.assignment_id = a.id AND s.student_id = e.student_id
             ORDER BY s.version DESC LIMIT 1
          ) l ON TRUE
@@ -74,6 +79,8 @@ async function getCourseStats(db, courseId, now = new Date()) {
       lateCount: a.late_count,
       missingCount: studentCount - a.submitted_count,
       submissionRate: studentCount === 0 ? 0 : round2(a.submitted_count / studentCount),
+      gradedCount: a.graded_count,
+      averagePercent: a.average_percent === null ? null : Number(a.average_percent),
     })),
     gradeDistribution: buildDistribution(averages.map((s) => s.average)),
     missingSubmissions: [...missingByAssignment.values()],

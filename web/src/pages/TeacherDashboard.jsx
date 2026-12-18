@@ -165,6 +165,30 @@ export default function TeacherDashboard() {
             </div>
           </div>
 
+          {stats.assignments.some((a) => a.averagePercent != null) && (
+            <div className="card min-w-0" data-testid="assignment-averages">
+              <h2 className="mb-2 font-semibold">Ödev bazında not ortalaması (%)</h2>
+              <Bar
+                data={{
+                  labels: stats.assignments.map((a) => a.title),
+                  datasets: [
+                    {
+                      label: 'Ortalama (%)',
+                      data: stats.assignments.map((a) => a.averagePercent),
+                      backgroundColor: '#f59e0b',
+                      borderRadius: 6,
+                    },
+                  ],
+                }}
+                options={{
+                  responsive: true,
+                  plugins: { legend: { display: false } },
+                  scales: { y: { min: 0, max: 100 } },
+                }}
+              />
+            </div>
+          )}
+
           <div className="card overflow-x-auto">
             <h2 className="mb-3 font-semibold">Ödevler</h2>
             <table className="w-full min-w-[520px] text-left text-sm">
@@ -174,7 +198,8 @@ export default function TeacherDashboard() {
                   <th className="py-2 pr-4">Son teslim</th>
                   <th className="py-2 pr-4">Teslim</th>
                   <th className="py-2 pr-4">Geç</th>
-                  <th className="py-2">Eksik</th>
+                  <th className="py-2 pr-4">Eksik</th>
+                  <th className="py-2">Ort. (%)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -188,7 +213,8 @@ export default function TeacherDashboard() {
                     <td className="py-2 pr-4 text-slate-600">{fmtDate(a.dueAt)}</td>
                     <td className="py-2 pr-4">{a.submittedCount}</td>
                     <td className="py-2 pr-4">{a.lateCount}</td>
-                    <td className="py-2">{a.missingCount}</td>
+                    <td className="py-2 pr-4">{a.missingCount}</td>
+                    <td className="py-2">{a.averagePercent ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>
