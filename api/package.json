@@ -11,6 +11,7 @@
     "migrate:create": "node-pg-migrate create -m ../db/migrations -j sql",
     "seed": "node ../db/seed/run.js",
     "cron:reminders": "node src/notifications/run-reminders.js",
+    "cron:publish": "node src/notifications/run-scheduled-publish.js",
     "lint": "eslint .",
     "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js --runInBand"
   },

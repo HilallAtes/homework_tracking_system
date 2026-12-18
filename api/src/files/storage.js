@@ -65,7 +65,15 @@ function createFileStore({ root = process.env.STORAGE_DIR || 'storage' } = {}) {
     await fs.promises.rm(pathOf(kind, storedName), { force: true });
   }
 
-  return { save, remove, pathOf };
+  // Kayıtlı bir dosyanın yeni UUID adla bağımsız kopyasını oluşturur (ödevi kopyalama).
+  // Kopya ayrı bir dosyadır; kaynağın silinmesi kopyayı etkilemez. Döner: yeni stored_name.
+  async function copy(kind, storedName) {
+    const newName = crypto.randomUUID();
+    await fs.promises.copyFile(pathOf(kind, storedName), pathOf(kind, newName), fs.constants.COPYFILE_EXCL);
+    return newName;
+  }
+
+  return { save, remove, copy, pathOf };
 }
 
 module.exports = { createFileStore, sha256Of, KINDS };
