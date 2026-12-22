@@ -123,6 +123,14 @@ describe('GET /api/calendar', () => {
     expect([...ats].sort()).toEqual(ats);
   });
 
+  test('öğrenci: yalnızca kendisine atanan ödevleri görür', async () => {
+    await pool.query('INSERT INTO assignment_assignees (assignment_id, student_id) VALUES ($1, $2)', [aSoon, veli.id]);
+    const ofAli = await request(app).get('/api/calendar').query(range).set(as(ali));
+    expect(ofAli.body.items.map((e) => e.assignmentId)).not.toContain(aSoon);
+    const ofVeli = await request(app).get('/api/calendar').query(range).set(as(veli));
+    expect(ofVeli.body.items.map((e) => e.assignmentId)).toContain(aSoon);
+  });
+
   test('öğrenci: ek süresi olmayan geçmiş ödev "overdue", geç teslim "late"', async () => {
     const r1 = await request(app).get('/api/calendar').query(range).set(as(veli));
     expect(r1.body.items.find((e) => e.assignmentId === aPast)).toMatchObject({ status: 'overdue', isExtended: false });

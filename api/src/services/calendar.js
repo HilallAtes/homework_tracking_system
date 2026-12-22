@@ -13,11 +13,12 @@ const FEED_FUTURE_DAYS = 365;
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 
-// Öğrencinin bir ödevi görebilmesi için ek koşullar. Ödevi belirli öğrencilere atama
-// (assignment_assignees) geldiğinde koşul buraya eklenir; $2 öğrenci kimliğidir.
+// Öğrencinin bir ödevi görebilmesi için koşullar: yayında, derse kayıtlı ve ödev ona atanmış
+// (assignment_assignees boşsa tüm sınıfa atanmıştır). $2 öğrenci kimliğidir.
 const STUDENT_VISIBILITY = `
   a.is_published
   AND EXISTS (SELECT 1 FROM enrollments en WHERE en.course_id = a.course_id AND en.student_id = $2)
+  AND is_assigned_to(a.id, $2)
 `;
 
 // Öğrenci için takvim durumu: teslim edildi / geç teslim / bekliyor / gecikti
