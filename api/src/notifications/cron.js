@@ -13,7 +13,7 @@ function log(...args) {
 
 // "Teslime 24 saat kaldı" bildirimi (#25) ve aynı içerikte e-posta hatırlatması.
 // Teslim tarihi (now, now + 24 saat] aralığına düşen yayındaki ödevlerde, derse kayıtlı,
-// aktif ve henüz hiç teslim yapmamış öğrencilere gider. Daha önce bu ödev için hatırlatma
+// ödevin atandığı, aktif ve henüz hiç teslim yapmamış öğrencilere gider. Daha önce bu ödev için hatırlatma
 // almış öğrenci atlanır; aynı işi iki kez çalıştırmak ikinci bildirim üretmez
 // (notifications_deadline_reminder_once ayrıca veritabanında da engeller).
 // now: testlerde ve elle çalıştırmada saati sabitlemek için; normalde sunucu saati.
@@ -24,7 +24,7 @@ async function sendDeadlineReminders(now = new Date(), { db = pool } = {}) {
             array_agg(e.student_id ORDER BY e.student_id) AS student_ids
      FROM assignments a
      JOIN courses c ON c.id = a.course_id
-     JOIN enrollments e ON e.course_id = a.course_id
+     JOIN enrollments e ON e.course_id = a.course_id AND is_assigned_to(a.id, e.student_id)
      JOIN users u ON u.id = e.student_id AND u.is_active
      WHERE a.is_published
        AND a.due_at > $1

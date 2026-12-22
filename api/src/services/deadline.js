@@ -4,13 +4,13 @@ const { AppError } = require('../errors');
 
 // db: query(text, params) metodu olan herhangi bir pg nesnesi (pool ya da transaction client'ı).
 // Döner: { allowed: true, isLate, dueAt }. Süre dolmuşsa 403 DEADLINE_PASSED, ödev yoksa
-// ya da yayında değilse 404 NOT_FOUND fırlatır.
+// yayında değilse ya da öğrenciye atanmamışsa 404 NOT_FOUND fırlatır.
 async function checkDeadline(db, assignmentId, studentId, now = new Date()) {
   const { rows: [row] } = await db.query(
     `SELECT a.due_at, a.late_policy, a.late_window_hours, e.new_due_at
        FROM assignments a
        LEFT JOIN extensions e ON e.assignment_id = a.id AND e.student_id = $2
-      WHERE a.id = $1 AND a.is_published`,
+      WHERE a.id = $1 AND a.is_published AND is_assigned_to(a.id, $2)`,
     [assignmentId, studentId],
   );
   if (!row) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');

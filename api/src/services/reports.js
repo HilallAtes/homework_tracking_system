@@ -25,12 +25,13 @@ async function getCourseStats(db, courseId, now = new Date()) {
     // notlanan sayısı ve ceza sonrası notların azami puana göre yüzde ortalaması
     db.query(
       `SELECT a.id, a.title, a.due_at,
+              COUNT(e.student_id)::int AS student_count,
               COUNT(l.id)::int AS submitted_count,
               COUNT(l.id) FILTER (WHERE l.is_late)::int AS late_count,
               COUNT(l.grade_id)::int AS graded_count,
               ROUND(AVG((l.points - l.late_penalty_applied) * 100.0 / a.max_points), 2) AS average_percent
          FROM assignments a
-         LEFT JOIN enrollments e ON e.course_id = a.course_id
+         LEFT JOIN enrollments e ON e.course_id = a.course_id AND is_assigned_to(a.id, e.student_id)
          LEFT JOIN LATERAL (
            SELECT s.id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied
              FROM submissions s
@@ -47,7 +48,7 @@ async function getCourseStats(db, courseId, now = new Date()) {
     db.query(
       `SELECT a.id AS assignment_id, a.title, u.id AS student_id, u.full_name, u.email
          FROM assignments a
-         JOIN enrollments e ON e.course_id = a.course_id
+         JOIN enrollments e ON e.course_id = a.course_id AND is_assigned_to(a.id, e.student_id)
          JOIN users u ON u.id = e.student_id
          LEFT JOIN extensions x ON x.assignment_id = a.id AND x.student_id = e.student_id
         WHERE a.course_id = $1 AND a.is_published
@@ -77,8 +78,10 @@ async function getCourseStats(db, courseId, now = new Date()) {
       dueAt: iso(a.due_at),
       submittedCount: a.submitted_count,
       lateCount: a.late_count,
-      missingCount: studentCount - a.submitted_count,
-      submissionRate: studentCount === 0 ? 0 : round2(a.submitted_count / studentCount),
+      // Ödevin atandığı öğrenci sayısına göre (atama yoksa dersin tüm öğrencileri)
+      assignedCount: a.student_count,
+      missingCount: a.student_count - a.submitted_count,
+      submissionRate: a.student_count === 0 ? 0 : round2(a.submitted_count / a.student_count),
       gradedCount: a.graded_count,
       averagePercent: a.average_percent === null ? null : Number(a.average_percent),
     })),
@@ -113,6 +116,7 @@ async function buildGradebookCsv(db, courseId) {
               ROUND(g.points - g.late_penalty_applied, 2) AS final_points
          FROM enrollments e
          JOIN assignments a ON a.course_id = e.course_id AND a.is_published
+           AND is_assigned_to(a.id, e.student_id)
          JOIN LATERAL (
            SELECT s.id FROM submissions s
             WHERE s.assignment_id = a.id AND s.student_id = e.student_id

@@ -54,7 +54,7 @@ filesRouter.get('/submissions/:fileId', validate({ params: fileIdParams }), asyn
 // Yönerge dosyası: dersin eğitmeni ve derse kayıtlı öğrenciler (öğrenci için ödev yayında olmalı)
 filesRouter.get('/assignments/:fileId', validate({ params: fileIdParams }), async (req, res) => {
   const { rows: [file] } = await pool.query(
-    `SELECT f.*, a.is_published, c.instructor_id,
+    `SELECT f.*, a.is_published, is_assigned_to(a.id, $2) AS assigned, c.instructor_id,
             EXISTS (SELECT 1 FROM enrollments e WHERE e.course_id = a.course_id AND e.student_id = $2) AS enrolled
      FROM assignment_files f
      JOIN assignments a ON a.id = f.assignment_id
@@ -68,8 +68,8 @@ filesRouter.get('/assignments/:fileId', validate({ params: fileIdParams }), asyn
   const isInstructor = role === 'instructor' && file.instructor_id === id;
   const isStudent = role === 'student' && file.enrolled;
   if (!isInstructor && !isStudent) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
-  // Öğrenci yayında olmayan ödevi göremez (docs/api.md, Genel kurallar)
-  if (isStudent && !file.is_published) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+  // Öğrenci yayında olmayan ya da kendisine atanmamış ödevi göremez (docs/api.md, Genel kurallar)
+  if (isStudent && (!file.is_published || !file.assigned)) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
 
   await sendStoredFile(res, 'assignments', file);
 });
