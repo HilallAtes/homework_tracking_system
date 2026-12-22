@@ -10,6 +10,7 @@ const gradeRoutes = require('./routes/grades');
 const assignmentRoutes = require('./routes/assignments');
 const rubricRoutes = require('./routes/rubrics');
 const analyticsRoutes = require('./routes/analytics');
+const calendarRoutes = require('./routes/calendar');
 const notificationRoutes = require('./notifications/routes');
 const { courseAnnouncementsRouter, announcementsRouter } = require('./routes/announcements');
 const errorHandler = require('./middleware/errorHandler');
@@ -44,6 +45,7 @@ app.use('/api/announcements', announcementsRouter);
 app.use('/api/submissions', submissionRoutes);
 app.use('/api/grades', gradeRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/calendar', calendarRoutes);
 
 app.use(errorHandler);
 

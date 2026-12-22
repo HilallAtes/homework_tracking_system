@@ -176,6 +176,13 @@ export const services = {
   addAnnouncementComment: (id, body) => data(api.post(`/announcements/${id}/comments`, { body })),
   deleteAnnouncementComment: (id, commentId) => api.delete(`/announcements/${id}/comments/${commentId}`),
 
+  // Takvim (from/to: ISO tarih)
+  getCalendar: (from, to) => data(api.get('/calendar', { params: { from, to } })),
+  getCalendarFeedToken: () => data(api.get('/calendar/feed-token')),
+  rotateCalendarFeedToken: () => data(api.post('/calendar/feed-token')),
+  revokeCalendarFeedToken: () => api.delete('/calendar/feed-token'),
+  downloadCalendar: () => downloadFile('/calendar/export.ics', 'odev-takvimi.ics'),
+
   // Bildirimler
   getNotifications: (params) => data(api.get('/notifications', { params })),
   markNotificationRead: (id) => data(api.patch(`/notifications/${id}/read`)),
