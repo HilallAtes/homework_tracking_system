@@ -25,6 +25,11 @@ function formatAssignment(row) {
     isPublished: row.is_published,
     publishedAt: iso(row.published_at),
     scheduledPublishAt: iso(row.scheduled_publish_at ?? null),
+    // Atanan öğrenciler: null = tüm sınıf. Satıra withAssignees ile eklenir.
+    assigneeIds: row.assignee_ids ?? null,
+    assignedTo: row.assignee_ids
+      ? { type: 'students', count: row.assignee_ids.length }
+      : { type: 'all', count: null },
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
@@ -39,6 +44,9 @@ function formatStudentAssignment(row) {
   // Zamanlanmış yayın yalnızca eğitmene gösterilir (öğrenci zaten yalnızca yayındakileri görür)
   const assignment = formatAssignment(row);
   delete assignment.scheduledPublishAt;
+  // Atama listesi yalnızca eğitmene gösterilir (öğrenci yalnızca kendisine atananları görür)
+  delete assignment.assigneeIds;
+  delete assignment.assignedTo;
   return {
     ...assignment,
     effectiveDueAt: iso(row.effective_due_at),
@@ -97,6 +105,10 @@ const fields = {
   missingCountsAsZero: z.boolean(),
   // null: zamanlanmış yayını kaldırır
   scheduledPublishAt: dateField.nullable(),
+  // null ya da []: tüm sınıf; aksi halde yalnızca bu öğrenciler (derse kayıtlı olmalı)
+  assigneeIds: z.array(z.number().int('Öğrenci kimliği tam sayı olmalı').positive('Öğrenci kimliği pozitif olmalı'))
+    .max(1000, 'En fazla 1000 öğrenci seçilebilir')
+    .nullable(),
 };
 
 const createAssignmentSchema = z.object({
@@ -112,6 +124,7 @@ const createAssignmentSchema = z.object({
   latePenaltyPercent: fields.latePenaltyPercent.default(0),
   missingCountsAsZero: fields.missingCountsAsZero.default(true),
   scheduledPublishAt: fields.scheduledPublishAt.default(null),
+  assigneeIds: fields.assigneeIds.default(null),
 }).superRefine((v, ctx) => {
   for (const issue of lateRuleIssues(v)) ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
 });
@@ -154,7 +167,63 @@ function assertSchedule({ scheduledPublishAt, dueAt, isPublished }, now = new Da
   }
 }
 
+// Ödev satırlarına assignee_ids ekler (atama yoksa null). db: pool ya da client.
+async function withAssignees(db, rows) {
+  const list = rows.filter(Boolean);
+  if (list.length === 0) return rows;
+  const { rows: found } = await db.query(
+    `SELECT assignment_id, array_agg(student_id ORDER BY student_id) AS ids
+       FROM assignment_assignees WHERE assignment_id = ANY($1::int[])
+      GROUP BY assignment_id`,
+    [list.map((r) => r.id)],
+  );
+  const byId = new Map(found.map((r) => [r.assignment_id, r.ids]));
+  return rows.map((r) => (r ? { ...r, assignee_ids: byId.get(r.id) ?? null } : r));
+}
+
+// Ödevi görebilen (derse kayıtlı ve atanmış) öğrenci kimlikleri
+async function visibleStudentIds(db, assignmentId, courseId) {
+  const { rows } = await db.query(
+    `SELECT student_id FROM enrollments
+      WHERE course_id = $1 AND is_assigned_to($2, student_id)
+      ORDER BY student_id`,
+    [courseId, assignmentId],
+  );
+  return rows.map((r) => r.student_id);
+}
+
+// Atama listesini değiştirir. ids: null/[] = tüm sınıf. Her kimlik derse kayıtlı bir öğrenci
+// olmalıdır; değilse 400 VALIDATION_ERROR. Transaction içinde (client ile) çağrılmalıdır.
+async function setAssignees(db, assignmentId, courseId, ids) {
+  const unique = [...new Set(ids ?? [])];
+  if (unique.length > 0) {
+    const { rows } = await db.query(
+      'SELECT student_id FROM enrollments WHERE course_id = $1 AND student_id = ANY($2::int[])',
+      [courseId, unique],
+    );
+    if (rows.length !== unique.length) {
+      const enrolled = new Set(rows.map((r) => r.student_id));
+      const bad = unique.filter((id) => !enrolled.has(id));
+      throw validationError([{
+        path: 'assigneeIds',
+        message: `Derse kayıtlı olmayan öğrenci seçildi: ${bad.join(', ')}`,
+      }]);
+    }
+  }
+  await db.query('DELETE FROM assignment_assignees WHERE assignment_id = $1', [assignmentId]);
+  if (unique.length > 0) {
+    await db.query(
+      `INSERT INTO assignment_assignees (assignment_id, student_id)
+       SELECT $1, unnest($2::int[])`,
+      [assignmentId, unique],
+    );
+  }
+}
+
 module.exports = {
+  withAssignees,
+  visibleStudentIds,
+  setAssignees,
   formatAssignment,
   formatStudentAssignment,
   STUDENT_ASSIGNMENT_SELECT,

@@ -8,12 +8,12 @@ const { cents, rubricBodySchema, loadRubric } = require('../services/rubrics');
 
 const router = express.Router();
 
-// Dersin eğitmeni her zaman, kayıtlı öğrenci yalnızca yayındaki ödevde görür
+// Dersin eğitmeni her zaman, kayıtlı öğrenci yalnızca yayındaki ve kendisine atanmış ödevde görür
 router.get('/:id/rubric', authenticate, validate({ params: idParamSchema }), async (req, res) => {
   const { rows: [a] } = await pool.query(
-    `SELECT a.id, a.is_published, a.course_id, c.instructor_id
+    `SELECT a.id, a.is_published, a.course_id, c.instructor_id, is_assigned_to(a.id, $2) AS assigned
        FROM assignments a JOIN courses c ON c.id = a.course_id WHERE a.id = $1`,
-    [req.params.id],
+    [req.params.id, req.user.id],
   );
   if (!a) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
 
@@ -25,7 +25,7 @@ router.get('/:id/rubric', authenticate, validate({ params: idParamSchema }), asy
       [a.course_id, req.user.id],
     );
     if (rowCount === 0) throw new AppError(403, 'FORBIDDEN', 'Bu derse kayıtlı değilsiniz');
-    if (!a.is_published) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
+    if (!a.is_published || !a.assigned) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
   } else {
     throw new AppError(403, 'FORBIDDEN', 'Bu ödeve erişim yetkiniz yok');
   }

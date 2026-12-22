@@ -145,7 +145,11 @@ export default function StudentReport() {
                           )}
                         </span>
                       ) : (
-                        <span className="text-slate-400">{i.countsInAverage ? '0 sayılır' : '—'}</span>
+                        <span className="text-slate-400" data-testid="report-no-grade">
+                          {i.status !== 'missing' && 'Not henüz geri verilmedi'}
+                          {i.status !== 'missing' && i.countsInAverage && ' (şimdilik 0 sayılır)'}
+                          {i.status === 'missing' && (i.countsInAverage ? '0 sayılır' : '—')}
+                        </span>
                       )}
                     </td>
                   </tr>

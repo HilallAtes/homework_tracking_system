@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { getErrorDetails, getErrorMessage } from '../api/client';
+import { getErrorDetails, getErrorMessage, services } from '../api/client';
 import { bytesToMB, mbToBytes, toLocalInput } from '../lib/format';
 
 const EXTENSIONS = ['pdf', 'docx', 'zip', 'pptx', 'txt', 'png', 'jpg'];
 
-const fromAssignment = (a) => ({
+const fromAssignment = (a, withAssignees = false) => ({
   title: a?.title ?? '',
   description: a?.description ?? '',
   dueAt: toLocalInput(a?.dueAt ?? Date.now() + 7 * 24 * 3600e3),
@@ -21,6 +21,10 @@ const fromAssignment = (a) => ({
   isPublished: a?.isPublished ?? false,
   scheduleEnabled: Boolean(a?.scheduledPublishAt),
   scheduledPublishAt: toLocalInput(a?.scheduledPublishAt ?? Date.now() + 24 * 3600e3),
+  // Atanan: yalnızca ders bilgisiyle açılan formda (courseId) yönetilir; yoksa alan hiç gönderilmez
+  ...(withAssignees
+    ? { assignMode: a?.assigneeIds?.length ? 'selected' : 'all', assigneeIds: a?.assigneeIds ?? [] }
+    : {}),
 });
 
 // Form durumu → POST/PATCH gövdesi (docs/api.md Assignment alanları)
@@ -42,12 +46,17 @@ export function toPayload(f) {
     ...(f.isPublished
       ? {}
       : { scheduledPublishAt: f.scheduleEnabled ? new Date(f.scheduledPublishAt).toISOString() : null }),
+    // Tüm sınıf: null; seçili öğrenciler: kimlik listesi
+    ...(f.assignMode ? { assigneeIds: f.assignMode === 'selected' ? f.assigneeIds : null } : {}),
   };
 }
 
-/* Ödev oluşturma/düzenleme formu (#14). onSubmit(payload) → Promise */
-export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabel = 'Kaydet' }) {
-  const [f, setF] = useState(() => fromAssignment(initial));
+/* Ödev oluşturma/düzenleme formu (#14). onSubmit(payload) → Promise.
+ * courseId verilirse "Atanan" bölümü gösterilir (tüm sınıf / seçili öğrenciler). */
+export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabel = 'Kaydet', courseId }) {
+  const [f, setF] = useState(() => fromAssignment(initial, Boolean(courseId)));
+  const [students, setStudents] = useState(null);
+  const [studentsError, setStudentsError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
@@ -61,6 +70,24 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
         : [...cur.allowedExtensions, ext],
     }));
 
+  useEffect(() => {
+    if (!courseId) return undefined;
+    let alive = true;
+    services
+      .getCourseStudents(courseId)
+      .then((d) => alive && setStudents(d.items))
+      .catch((err) => alive && setStudentsError(getErrorMessage(err)));
+    return () => {
+      alive = false;
+    };
+  }, [courseId]);
+
+  const toggleStudent = (id) =>
+    setF((cur) => ({
+      ...cur,
+      assigneeIds: cur.assigneeIds.includes(id) ? cur.assigneeIds.filter((x) => x !== id) : [...cur.assigneeIds, id],
+    }));
+
   const submit = async (e) => {
     e.preventDefault();
     setError('');
@@ -72,9 +99,17 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
       if (!(at > Date.now())) return setError('Yayın zamanı gelecekte olmalı.');
       if (at >= new Date(f.dueAt).getTime()) return setError('Yayın zamanı son teslim tarihinden önce olmalı.');
     }
+    let payloadForm = f;
+    if (f.assignMode === 'selected') {
+      // Dersten ayrılmış öğrenciler listeden düşer (sunucu kayıtsız öğrenciyi reddeder)
+      const enrolled = students ? new Set(students.map((s) => s.id)) : null;
+      const ids = enrolled ? f.assigneeIds.filter((id) => enrolled.has(id)) : f.assigneeIds;
+      if (ids.length === 0) return setError('En az bir öğrenci seçin ya da "Tüm sınıf"ı seçin.');
+      payloadForm = { ...f, assigneeIds: ids };
+    }
     setBusy(true);
     try {
-      await onSubmit(toPayload(f));
+      await onSubmit(toPayload(payloadForm));
     } catch (err) {
       setError(getErrorMessage(err));
       setFieldErrors(Object.fromEntries(getErrorDetails(err).map((d) => [d.path, d.message])));
@@ -249,6 +284,69 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
         <input type="checkbox" checked={f.missingCountsAsZero} onChange={set('missingCountsAsZero')} />
         Teslim edilmeyen ödev ortalamada 0 sayılsın
       </label>
+
+      {f.assignMode && (
+        <div className="space-y-2 md:col-span-2" data-testid="assignment-assignees">
+          <span className="label">Atanan</span>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="assignMode"
+                checked={f.assignMode === 'all'}
+                onChange={() => setF({ ...f, assignMode: 'all' })}
+                data-testid="assign-all"
+              />
+              Tüm sınıf
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                name="assignMode"
+                checked={f.assignMode === 'selected'}
+                onChange={() => setF({ ...f, assignMode: 'selected' })}
+                data-testid="assign-selected"
+              />
+              Seçili öğrenciler
+            </label>
+          </div>
+          {f.assignMode === 'selected' &&
+            (studentsError ? (
+              <p className="text-xs text-red-600">{studentsError}</p>
+            ) : students === null ? (
+              <p className="text-xs text-slate-500">Öğrenciler yükleniyor…</p>
+            ) : students.length === 0 ? (
+              <p className="text-xs text-slate-500">Derse kayıtlı öğrenci yok.</p>
+            ) : (
+              <div>
+                <ul
+                  className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2"
+                  data-testid="assignee-list"
+                >
+                  {students.map((s) => (
+                    <li key={s.id}>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={f.assigneeIds.includes(s.id)}
+                          onChange={() => toggleStudent(s.id)}
+                          data-testid={`assignee-${s.id}`}
+                        />
+                        <span>{s.fullName}</span>
+                        <span className="text-xs text-slate-400">{s.email}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-slate-500">
+                  {f.assigneeIds.filter((id) => students.some((s) => s.id === id)).length} öğrenci seçildi. Ödevi
+                  yalnızca seçilen öğrenciler görür ve teslim eder.
+                </p>
+              </div>
+            ))}
+          <FieldError name="assigneeIds" />
+        </div>
+      )}
 
       {!f.isPublished && (
         <div className="space-y-2 md:col-span-2" data-testid="assignment-schedule">

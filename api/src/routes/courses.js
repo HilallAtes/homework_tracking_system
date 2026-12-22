@@ -10,6 +10,8 @@ const {
   formatAssignment,
   formatStudentAssignment,
   STUDENT_ASSIGNMENT_SELECT,
+  withAssignees,
+  setAssignees,
   createAssignmentSchema,
   assertFuture,
   assertSchedule,
@@ -386,7 +388,7 @@ router.get(
   },
 );
 
-// Ödev listesi: eğitmen taslaklar dahil hepsini, öğrenci yalnızca yayındakileri görür
+// Ödev listesi: eğitmen taslaklar dahil hepsini, öğrenci yalnızca yayındaki ve kendisine atanmış olanları görür
 router.get('/:id/assignments', authenticate, validate({ params: idParamSchema }), async (req, res) => {
   const courseId = req.params.id;
   const { rows: [course] } = await pool.query('SELECT id, instructor_id FROM courses WHERE id = $1', [courseId]);
@@ -397,7 +399,7 @@ router.get('/:id/assignments', authenticate, validate({ params: idParamSchema })
       'SELECT * FROM assignments WHERE course_id = $1 ORDER BY due_at ASC, id ASC',
       [courseId],
     );
-    return res.status(200).json({ items: rows.map(formatAssignment) });
+    return res.status(200).json({ items: (await withAssignees(pool, rows)).map(formatAssignment) });
   }
 
   if (req.user.role !== 'student') throw new AppError(403, 'FORBIDDEN', 'Bu dersin ödevlerine erişim yetkiniz yok');
@@ -408,7 +410,8 @@ router.get('/:id/assignments', authenticate, validate({ params: idParamSchema })
   if (rowCount === 0) throw new AppError(403, 'FORBIDDEN', 'Bu derse kayıtlı değilsiniz');
 
   const { rows } = await pool.query(
-    `${STUDENT_ASSIGNMENT_SELECT} WHERE a.course_id = $1 AND a.is_published ORDER BY a.due_at ASC, a.id ASC`,
+    `${STUDENT_ASSIGNMENT_SELECT} WHERE a.course_id = $1 AND a.is_published AND is_assigned_to(a.id, $2)
+      ORDER BY a.due_at ASC, a.id ASC`,
     [courseId, req.user.id],
   );
   res.status(200).json({ items: rows.map(formatStudentAssignment) });
@@ -424,17 +427,31 @@ router.post(
     const b = req.body;
     assertFuture(b.dueAt, 'dueAt');
     assertSchedule({ scheduledPublishAt: b.scheduledPublishAt, dueAt: b.dueAt, isPublished: false });
-    const { rows: [row] } = await pool.query(
-      `INSERT INTO assignments (
-         course_id, title, description, due_at, weight, max_points, allowed_extensions,
-         max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
-         scheduled_publish_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-       RETURNING *`,
-      [req.course.id, b.title, b.description, b.dueAt, b.weight, b.maxPoints, b.allowedExtensions,
-        b.maxFileSizeBytes, b.latePolicy, b.lateWindowHours, b.latePenaltyPercent, b.missingCountsAsZero,
-        b.scheduledPublishAt],
-    );
+    const client = await pool.connect();
+    let row;
+    try {
+      await client.query('BEGIN');
+      ({ rows: [row] } = await client.query(
+        `INSERT INTO assignments (
+           course_id, title, description, due_at, weight, max_points, allowed_extensions,
+           max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
+           scheduled_publish_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         RETURNING *`,
+        [req.course.id, b.title, b.description, b.dueAt, b.weight, b.maxPoints, b.allowedExtensions,
+          b.maxFileSizeBytes, b.latePolicy, b.lateWindowHours, b.latePenaltyPercent, b.missingCountsAsZero,
+          b.scheduledPublishAt],
+      ));
+      // Seçili öğrencilere atama (boş/null: tüm sınıf)
+      await setAssignees(client, row.id, req.course.id, b.assigneeIds);
+      [row] = await withAssignees(client, [row]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
     res.status(201).json({ assignment: formatAssignment(row) });
   },
 );

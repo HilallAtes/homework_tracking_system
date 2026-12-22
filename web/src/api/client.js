@@ -149,8 +149,17 @@ export const services = {
 
   // Notlar ve geri bildirim
   // rubricScores verilirse puan sunucuda ölçüt puanlarının toplamı olarak hesaplanır
-  gradeSubmission: (submissionId, points, rubricScores) =>
-    data(api.put(`/submissions/${submissionId}/grade`, rubricScores ? { points, rubricScores } : { points })),
+  // returnNow: true → not kaydedilir ve öğrenciye hemen geri verilir
+  gradeSubmission: (submissionId, points, rubricScores, { returnNow = false } = {}) =>
+    data(
+      api.put(`/submissions/${submissionId}/grade`, {
+        points,
+        ...(rubricScores ? { rubricScores } : {}),
+        ...(returnNow ? { returnNow: true } : {}),
+      }),
+    ),
+  returnAssignmentGrades: (assignmentId, submissionIds) =>
+    data(api.post(`/assignments/${assignmentId}/return-grades`, submissionIds ? { submissionIds } : {})),
   getFeedback: (gradeId) => data(api.get(`/grades/${gradeId}/feedback`)),
   addFeedback: (gradeId, body) => data(api.post(`/grades/${gradeId}/feedback`, { body })),
 

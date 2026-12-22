@@ -37,7 +37,7 @@ Ortak hata biçimi:
 - **Alan adları:** JSON'da `camelCase` kullanılır (`dueAt`, `isLate`, `maxFileSizeBytes`). Veritabanındaki `snake_case` kolonlar API katmanında çevrilir.
 - **Zaman:** Tüm tarih alanları UTC ve ISO 8601 biçimindedir (`"2026-11-02T20:59:00.000Z"`). Yerel saate çeviri yalnızca arayüzde yapılır. Deadline kararı her zaman sunucu saatiyle verilir; istemciden gelen zaman bilgisi kullanılmaz.
 - **Kimlikler:** Tüm `id` alanları tam sayıdır. Yoldaki `:id` sayı değilse `400 VALIDATION_ERROR` döner.
-- **Yetki:** Her uç rolü ve kaynak sahipliğini kendisi kontrol eder. Rol uymuyorsa ya da kaynak başka bir derse/öğrenciye aitse `403 FORBIDDEN`, kaynak hiç yoksa `404 NOT_FOUND` döner. Öğrenci yayında olmayan ödevi göremez; ona `404` döner.
+- **Yetki:** Her uç rolü ve kaynak sahipliğini kendisi kontrol eder. Rol uymuyorsa ya da kaynak başka bir derse/öğrenciye aitse `403 FORBIDDEN`, kaynak hiç yoksa `404 NOT_FOUND` döner. Öğrenci yayında olmayan ödevi ve seçili öğrencilere atanmış olup kendisine atanmamış ödevi göremez; ona `404` döner (bkz. [Atanan öğrenciler](#atanan-öğrenciler)).
 - **Şifreler:** `password` / `passwordHash` hiçbir yanıtta yer almaz.
 - **Başarılı yanıtlar:** Oluşturma `201`, silme `204` (gövdesiz), diğerleri `200` döner.
 - **Sayfalama** (yalnızca belirtilen uçlarda): `?page=1&pageSize=20` (en fazla 100). Yanıt:
@@ -102,6 +102,8 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
   "isPublished": true,
   "publishedAt": "2026-10-25T08:00:00.000Z",
   "scheduledPublishAt": null,
+  "assigneeIds": null,
+  "assignedTo": { "type": "all", "count": null },
   "createdAt": "2026-10-24T15:00:00.000Z",
   "updatedAt": "2026-10-25T08:00:00.000Z"
 }
@@ -121,6 +123,20 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 | `latePenaltyPercent` | `0–100`; geç teslimin puanından düşülecek yüzde. `closed` ise `0` |
 | `missingCountsAsZero` | `true` ise notlanmamış/teslim edilmemiş ödev ortalamada 0 sayılır, `false` ise ortalamaya girmez |
 | `scheduledPublishAt` | Zamanlanmış yayın (isteğe bağlı, varsayılan `null`). Yalnızca taslakta verilebilir; gelecekte ve `dueAt`'ten önce olmalı. `null` zamanlamayı kaldırır. Ödev yayına alınınca (elle ya da işle) `null` olur. **Yalnızca eğitmene döner**; öğrenciye dönen nesnede bu alan yoktur |
+| `assigneeIds` | Ödevin atandığı öğrenciler (isteğe bağlı, varsayılan `null`). `null` ya da `[]`: dersin tüm öğrencileri. Her kimlik derse kayıtlı bir öğrenci olmalıdır (değilse `400`, `path: "assigneeIds"`); tekrarlar tekilleştirilir, en fazla 1000. Yanıtta artan sıralı liste ya da `null`. **Yalnızca eğitmene döner** |
+| `assignedTo` | Yalnızca yanıtta, yalnızca eğitmene: `{ "type": "all", "count": null }` ya da `{ "type": "students", "count": 3 }` |
+
+#### Atanan öğrenciler
+
+Ödev yalnızca seçili öğrencilere atanabilir (`assigneeIds`; veritabanında `assignment_assignees`, satır yoksa tüm sınıf). Atanmamış öğrenci için ödev yok sayılır:
+
+- ders ödev listesinde görünmez; `GET /api/assignments/:id`, rubrik, yönerge dosyası, `my-submissions` ve teslim yükleme `404 NOT_FOUND` döner (taslak ödevle aynı)
+- yayın bildirimi (elle ve zamanlanmış) ve teslim hatırlatması yalnızca atanan öğrencilere gider; yayındaki ödeve sonradan eklenen öğrencilere de `assignment_published` bildirimi gider
+- öğrenci ortalamasında (`student_course_average` görünümü, `my-average`) eksik/0 sayılmaz
+- eğitmenin teslim listesi, not istatistikleri, benzerlik raporu, ders istatistikleri (`assignedCount`, `missingCount`, `submissionRate`, `missingSubmissions`) ve not çizelgesi yalnızca atanan öğrencileri sayar
+- ek süre yalnızca atanan öğrenciye verilebilir (`400`, `path: "studentId"`)
+
+SQL'de koşul `is_assigned_to(assignment_id, student_id)` fonksiyonuyla yazılır.
 
 **SubmissionFile** (Üye 3'ün `submission_files` tablosundan)
 
@@ -139,9 +155,12 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
   "finalPoints": 72,
   "gradedBy": { "id": 2, "fullName": "Dr. Ayşe Demir" },
   "gradedAt": "2026-11-05T10:00:00.000Z",
+  "returnedAt": "2026-11-05T10:05:00.000Z",
   "updatedAt": "2026-11-05T10:00:00.000Z"
 }
 ```
+
+`returnedAt`: not öğrenciye geri verildiyse zamanı, **taslaksa `null`** (bkz. [Notları geri verme](#notları-geri-verme)). Öğrenciye dönen Grade nesneleri her zaman geri verilmiş nottur.
 
 `latePenaltyApplied` puan cinsindendir ve not girilirken hesaplanır: teslim geçse `points × latePenaltyPercent / 100`, değilse `0`. `finalPoints = points − latePenaltyApplied`.
 
@@ -179,7 +198,8 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 | 409 | `ALREADY_PUBLISHED` | Ödev zaten yayında |
 | 409 | `HAS_SUBMISSIONS` | Teslim almış ödev silinemez |
 | 409 | `FILE_MISSING` | Ödev kopyalanırken kaynak yönerge dosyası depoda bulunamadı |
-| 409 | `NOT_LATEST_VERSION` | Not yalnızca öğrencinin son teslim sürümüne girilebilir |
+| 409 | `NOT_LATEST_VERSION` | Not yalnızca öğrencinin son teslim sürümüne girilebilir / geri verilebilir |
+| 409 | `NOT_GRADED` | Geri verilecek not yok: teslim henüz notlanmadı |
 | 409 | `RUBRIC_IN_USE` | Rubrikle not girilmiş; rubrik artık değiştirilemez |
 | 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
 | 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
@@ -393,7 +413,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 ### `GET /api/courses/:id/assignments` — dersin eğitmeni, kayıtlı öğrenci
 
 - Eğitmen: taslaklar dahil tüm ödevler
-- Öğrenci: yalnızca yayındaki ödevler. Her ödevde kendi durumu da gelir:
+- Öğrenci: yalnızca yayındaki ve kendisine atanmış ödevler (`assigneeIds`/`assignedTo` alanları öğrenciye dönmez). Her ödevde kendi durumu da gelir:
 
 ```json
 {
@@ -447,13 +467,15 @@ Yanıt `200`: `{ "assignment": Assignment }`. Öğrenciye ayrıca `effectiveDueA
 { "assignment": { "...": "Assignment", "effectiveDueAt": "...", "myStatus": "missing", "files": [{ "id": 4, "originalName": "yonerge.pdf", "sizeBytes": 120334 }] } }
 ```
 
-Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ödev de)
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ya da kendisine atanmamış ödev de)
 
 ### `PATCH /api/assignments/:id` — dersin eğitmeni
 
 İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir. `dueAt` gönderilirse gelecekte olmalıdır. Geç teslim kuralları (`latePolicy`, `lateWindowHours`, `latePenaltyPercent`) mevcut ve gönderilen değerler **birleştirilerek** doğrulanır; örneğin `penalty` → `closed` için aynı istekte `lateWindowHours: 0` ve `latePenaltyPercent: 0` da gönderilmelidir. Ödevin rubriği varsa `maxPoints` ölçüt puanlarının toplamından farklı bir değere çekilemez (`400 VALIDATION_ERROR`, `details[].path = "maxPoints"`); önce rubrik güncellenmelidir. Gövde boşsa ödev değişmeden `200` ile döner.
 
 `scheduledPublishAt` gönderilirse yeni (ya da aynı istekte gönderilen) `dueAt` ile birlikte denetlenir; `null` zamanlamayı kaldırır. Yalnızca `dueAt` değişiyorsa mevcut yayın zamanı yeni teslim tarihinden önce kalmalıdır (`400`, `path: "dueAt"`). Yayındaki ödeve yayın zamanı verilirse `409 ALREADY_PUBLISHED`.
+
+`assigneeIds` gönderilirse atama listesi tamamen değişir (`null`/`[]`: tüm sınıf). Alanlar ve atama tek transaction'da yazılır; atama geçersizse hiçbir alan değişmez. Ödev yayındaysa yeni görebilir hale gelen öğrencilere `assignment_published` bildirimi gider.
 
 Yanıt `200`: `{ "assignment": Assignment }`
 
@@ -467,7 +489,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`, `409 HAS_SUBMISSIONS`
 
 ### `POST /api/assignments/:id/publish` — dersin eğitmeni
 
-Ödevi yayına alır ve dersin tüm öğrencilerine `notify()` ile bildirim gönderir. Teslim tarihi geçmişse yayınlanamaz. Zamanlanmış yayın varsa temizlenir (`scheduledPublishAt: null`).
+Ödevi yayına alır ve ödevin atandığı öğrencilere (atama yoksa dersin tüm öğrencilerine) `notify()` ile bildirim gönderir. Teslim tarihi geçmişse yayınlanamaz. Zamanlanmış yayın varsa temizlenir (`scheduledPublishAt: null`).
 
 Yanıt `200`: `{ "assignment": Assignment }`
 
@@ -483,7 +505,7 @@ API içindeki periyodik iş (`api/src/notifications/cron.js`, **her dakika**, `C
 
 ### `POST /api/assignments/:id/duplicate` — kaynak ödevin ve hedef dersin eğitmeni
 
-Ödevi kopyalar: tüm ayarlar (`description`, `weight`, `maxPoints`, `allowedExtensions`, `maxFileSizeBytes`, geç teslim kuralları, `missingCountsAsZero`) , yönerge dosyaları (diskte ayrı birer kopya olarak) ve rubrik ölçütleri yeni bir **taslak** ödeve aktarılır. Teslimler, notlar, ek süreler ve `scheduledPublishAt` kopyalanmaz. Kaynak yayında olsa da kopya taslaktır.
+Ödevi kopyalar: tüm ayarlar (`description`, `weight`, `maxPoints`, `allowedExtensions`, `maxFileSizeBytes`, geç teslim kuralları, `missingCountsAsZero`) , yönerge dosyaları (diskte ayrı birer kopya olarak) ve rubrik ölçütleri yeni bir **taslak** ödeve aktarılır. Aynı derse kopyalanırken atanan öğrenciler (`assigneeIds`) de aktarılır; başka derse kopyada kopya tüm sınıfa atanır. Teslimler, notlar, ek süreler ve `scheduledPublishAt` kopyalanmaz. Kaynak yayında olsa da kopya taslaktır.
 
 İstek (tüm alanlar isteğe bağlı; gönderilmeyen alan kaynaktan alınır):
 
@@ -575,13 +597,13 @@ Dersteki **her öğrenci** için bir satır döner (teslim etmeyenler dahil); no
 - `status`: `submitted`, `late`, `missing`
 - `extension`, `latestSubmission`, `grade`: yoksa `null`
 
-Sorgu parametresi `?filter=ungraded|late|all` (varsayılan `all`).
+Sorgu parametresi `?filter=ungraded|draft|late|all` (varsayılan `all`). `draft`: notlanmış ama henüz geri verilmemiş (`grade.returnedAt = null`) öğrenciler. Bu liste eğitmen içindir; taslak notlar da döner.
 
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 ### `GET /api/assignments/:id/my-submissions` — derse kayıtlı öğrenci
 
-Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce. Not yalnızca notlanmış sürümde dolu gelir.
+Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce. Not yalnızca notu **geri verilmiş** sürümde dolu gelir; taslak not `null` döner (taslağın varlığı da belli edilmez). Arayüz son sürümde "Not henüz geri verilmedi" gösterir.
 
 ```json
 {
@@ -669,11 +691,23 @@ Veritabanı: `rubric_criteria` (ödev silinince silinir) ve `grade_rubric_scores
 
 ## Notlar ve geri bildirim
 
+### Notları geri verme
+
+Teams Ödevler / Google Classroom'daki gibi notlar iki aşamalıdır:
+
+1. **Taslak:** eğitmenin kaydettiği yeni not taslaktır (`returnedAt = null`). Öğrenci taslak notu, ölçüt puanlarını ve nota bağlı geri bildirimleri göremez; taslak not öğrencinin ortalamasına, `my-average` yanıtına ve sınıf ortalamasına girmez (taslak notlu ödev notsuz ödev gibi sayılır: `missingCountsAsZero` açıksa 0, kapalıysa hesaba girmez). Bildirim gitmez.
+2. **Geri verildi:** `POST /api/submissions/:id/return`, `POST /api/assignments/:id/return-grades` ya da `PUT …/grade` isteğinde `returnNow: true` ile not öğrenciye açılır ve `grade_posted` bildirimi gider.
+
+- Geri verilmiş not yeniden notlanırsa **geri verilmiş kalır** (`returnedAt` değişmez) ve öğrenciye bugünkü gibi yeniden `grade_posted` bildirimi gider. Taslak not yeniden notlanırsa taslak kalır.
+- Yalnızca öğrencinin **son teslim sürümündeki** not geri verilebilir.
+- Eğitmen ekranları (`GET /api/assignments/:id/submissions`, `grade-stats`, ders istatistiğindeki `gradedCount`/`averagePercent`, not çizelgesi CSV'sindeki ödev hücreleri) taslakları da gösterir. Ortalamalar (`classAverage`, dağılım, CSV'nin `Ortalama` sütunu) yalnızca geri verilmiş notlarla hesaplanır.
+- Bu özellikten önce girilmiş tüm notlar geçişte notlandıkları anda geri verilmiş sayılır (`returned_at = graded_at`); doğrudan SQL ile `returned_at` verilmeden eklenen notlar da geri verilmiş sayılır.
+
 ### `PUT /api/submissions/:id/grade` — dersin eğitmeni
 
-Not girer ya da günceller. Geç teslim cezası sunucuda hesaplanır; istemci göndermez. Öğrenciye `notify()` ile bildirim gider.
+Not girer ya da günceller. Geç teslim cezası sunucuda hesaplanır; istemci göndermez. Yeni not **taslak** kaydedilir; `returnNow: true` gönderilirse aynı adımda geri verilir. Öğrenciye `notify()` ile bildirim yalnızca not geri verilmiş durumdaysa gider (bkz. [Notları geri verme](#notları-geri-verme)).
 
-İstek: `{ "points": 80 }` — `0 ≤ points ≤ maxPoints`, en fazla 2 ondalık. Puan sınırı aşılırsa `400 VALIDATION_ERROR` (`details[].path = "points"`). Ceza `ROUND(points × latePenaltyPercent / 100, 2)` ile hesaplanır; puanlar JSON'da `number` döner. Ceza notlama anında sabitlenir, ödevin politikası sonradan değişirse mevcut notlar yeniden hesaplanmaz.
+İstek: `{ "points": 80, "returnNow": true }` — `returnNow` isteğe bağlı boolean (varsayılan `false`; arayüzde "Kaydet" ve "Kaydet ve geri ver"). `0 ≤ points ≤ maxPoints`, en fazla 2 ondalık. Puan sınırı aşılırsa `400 VALIDATION_ERROR` (`details[].path = "points"`). Ceza `ROUND(points × latePenaltyPercent / 100, 2)` ile hesaplanır; puanlar JSON'da `number` döner. Ceza notlama anında sabitlenir, ödevin politikası sonradan değişirse mevcut notlar yeniden hesaplanmaz.
 
 Yanıt `201` (ilk not) veya `200` (güncelleme):
 
@@ -702,6 +736,28 @@ Yanıt `201` (ilk not) veya `200` (güncelleme):
 
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_LATEST_VERSION`
 
+### `POST /api/submissions/:id/return` — dersin eğitmeni
+
+Teslimin taslak notunu öğrenciye geri verir ve `grade_posted` bildirimi gönderir. Not zaten geri verilmişse hiçbir şey değişmez (`200`, yeni bildirim yok). Gövde yok.
+
+Yanıt `200`: `{ "grade": Grade }` (`rubricScores` ile)
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_GRADED` (teslim notlanmamış), `409 NOT_LATEST_VERSION`
+
+### `POST /api/assignments/:id/return-grades` — dersin eğitmeni
+
+Ödevdeki taslak notları toplu geri verir; her öğrenciye `grade_posted` bildirimi gider.
+
+İstek (isteğe bağlı): `{ "submissionIds": [88, 91] }` — verilirse yalnızca bu teslimlerin notları (en fazla 1000); verilmezse ödevdeki tüm taslak notlar. Notsuz, zaten geri verilmiş, eski sürüm ya da başka ödeve ait teslimler sessizce atlanır.
+
+Yanıt `200`:
+
+```json
+{ "returnedCount": 2, "submissionIds": [88, 91] }
+```
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
 ### `GET /api/grades/:id/feedback` — dersin eğitmeni, notun sahibi öğrenci
 
 Yanıt `200`, eskiden yeniye:
@@ -720,11 +776,13 @@ Yanıt `200`, eskiden yeniye:
 }
 ```
 
+Not taslaksa (geri verilmemişse) öğrenci için `404 NOT_FOUND` döner; eğitmen taslak nota da yorum yazabilir, öğrenci yorumları not geri verilince görür.
+
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
 ### `POST /api/grades/:id/feedback` — dersin eğitmeni, notun sahibi öğrenci
 
-Eğitmen yorum yazar, öğrenci cevap verir.
+Eğitmen yorum yazar, öğrenci cevap verir. Öğrenci yalnızca geri verilmiş nota yazabilir (taslakta `404`).
 
 İstek: `{ "body": "Kullanım senaryoları eksik." }` — boş olamaz, en fazla 2000 karakter
 
@@ -759,8 +817,8 @@ Ortalama hiçbir tabloda saklanmaz; her istekte `student_course_average` görün
 ```
 
 - `items`: yalnızca yayındaki ödevler, `dueAt` artan
-- `grade`: notlanmamışsa `null`
-- `countsInAverage`: notlanmışsa ya da ödevde `missingCountsAsZero` açıksa `true`
+- `grade`: notlanmamışsa ya da not henüz geri verilmemişse (taslak) `null`
+- `countsInAverage`: not geri verilmişse ya da ödevde `missingCountsAsZero` açıksa `true`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
@@ -775,6 +833,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
       "assignmentId": 12,
       "title": "Ödev 1 — Gereksinim Analizi",
       "dueAt": "2026-11-02T20:59:00.000Z",
+      "assignedCount": 42,
       "submittedCount": 38,
       "lateCount": 5,
       "missingCount": 4,
@@ -797,10 +856,11 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 }
 ```
 
-- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `submissionRate = submittedCount / studentCount` (2 ondalığa yuvarlanır, `studentCount` 0 ise `0`)
+- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `assignedCount` ödevin atandığı öğrenci sayısıdır (atama yoksa `studentCount`); `missingCount = assignedCount − submittedCount`, `submissionRate = submittedCount / assignedCount` (2 ondalığa yuvarlanır, `assignedCount` 0 ise `0`)
 - `gradeDistribution`: öğrenci ortalamalarının 10'luk aralıklara dağılımı; her zaman 10 aralık döner (`[0,10)`, …, `[90,100]`), boşların `count` değeri `0`'dır. Ortalaması `null` olan öğrenci sayılmaz
 - `missingSubmissions`: yalnızca teslim tarihi (ek süre dahil, sunucu saatine göre) geçmiş ödevler için teslim etmeyenler; teslim etmeyeni olmayan ödev listeye girmez
-- `gradedCount` / `averagePercent`: son teslimi notlanmış öğrenci sayısı ve bu notların (ceza sonrası) azami puana göre yüzde ortalaması (2 ondalık); notlu teslim yoksa `null`
+- `returnedCount`: `gradedCount` içinden notu öğrenciye geri verilmiş olanların sayısı
+- `gradedCount` / `averagePercent`: son teslimi notlanmış (taslaklar dahil) öğrenci sayısı ve bu notların (ceza sonrası) azami puana göre yüzde ortalaması (2 ondalık); notlu teslim yoksa `null`
 - `classAverage`: ortalaması `null` olmayan öğrencilerin (2 ondalığa yuvarlanmış) ortalamalarının ortalaması; öğrenci yoksa `null`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
@@ -874,7 +934,7 @@ Yanıt `200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: att
 - Excel'de Türkçe karakterler bozulmasın diye dosya UTF-8 BOM ile başlar
 - Ayırıcı `;`, ondalık ayırıcı `,` (Türkçe Excel ayarı)
 - Hücrelerde `;`, `"` ya da satır sonu varsa hücre tırnaklanır (`"` → `""`); metin hücresi `=`, `+`, `-`, `@` ile başlıyorsa başına `'` konur (CSV/formül enjeksiyonuna karşı). Satır sonu `\r\n`'dir.
-- Satır başına bir öğrenci, ada göre sıralı. Sütunlar: `Ad Soyad;E-posta;<her yayındaki ödevin başlığı>;Ortalama`. Ödev hücresinde `finalPoints`; notlanmamışsa boş
+- Satır başına bir öğrenci, ada göre sıralı. Sütunlar: `Ad Soyad;E-posta;<her yayındaki ödevin başlığı>;Ortalama`. Ödev hücresinde `finalPoints` (taslak notlar dahil); notlanmamışsa boş. `Ortalama` yalnızca geri verilmiş notlarla hesaplanır
 
 ```text
 Ad Soyad;E-posta;Ödev 1 — Gereksinim Analizi;Ödev 2;Ortalama

@@ -166,6 +166,7 @@ export default function CourseDetail() {
 
           {isInstructor && mode === 'new' && (
             <AssignmentForm
+              courseId={course.id}
               submitLabel="Taslak Olarak Oluştur"
               onCancel={() => setMode(null)}
               onSubmit={async (payload) => {
@@ -200,6 +201,7 @@ export default function CourseDetail() {
                 mode === a.id ? (
                   <li key={a.id} className="py-3">
                     <AssignmentForm
+                      courseId={course.id}
                       initial={a}
                       onCancel={() => setMode(null)}
                       onSubmit={async (payload) => {
@@ -237,6 +239,15 @@ export default function CourseDetail() {
                           >
                             {a.isPublished ? 'Yayında' : 'Taslak'}
                           </span>
+                          {a.assignedTo?.type === 'students' && (
+                            <span
+                              className="badge inline-flex items-center gap-1 bg-violet-100 text-violet-700"
+                              data-testid="assignees-badge"
+                              title="Yalnızca seçili öğrencilere atandı"
+                            >
+                              <Users className="h-3 w-3" /> {a.assignedTo.count} öğrenci
+                            </span>
+                          )}
                           {!a.isPublished && a.scheduledPublishAt && (
                             <span
                               className="badge inline-flex items-center gap-1 bg-sky-100 text-sky-700"

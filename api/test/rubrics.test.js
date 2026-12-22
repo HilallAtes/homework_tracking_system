@@ -64,8 +64,9 @@ const CRITERIA = [
 const putRubric = (user, criteria, id = assignmentId) => request(app)
   .put(`/api/assignments/${id}/rubric`).set(as(user)).send({ criteria });
 const getRubric = (user, id = assignmentId) => request(app).get(`/api/assignments/${id}/rubric`).set(as(user));
+// Notlar hemen geri verilir (öğrenci görünümü testleri için; taslak akışı grade-return.test.js'te)
 const grade = (user, submissionId, body) => request(app)
-  .put(`/api/submissions/${submissionId}/grade`).set(as(user)).send(body);
+  .put(`/api/submissions/${submissionId}/grade`).set(as(user)).send({ ...body, returnNow: true });
 
 beforeEach(async () => {
   await cleanup();

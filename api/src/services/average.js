@@ -34,7 +34,7 @@ async function getCourseAverages(db, courseId) {
   return rows.map((r) => ({ studentId: r.id, fullName: r.full_name, email: r.email, average: num(r.average) }));
 }
 
-// Öğrencinin yayındaki ödevleri (dueAt artan): durum, not ve ortalamaya girip girmediği
+// Öğrencinin yayındaki ve kendisine atanmış ödevleri (dueAt artan): durum, not ve ortalamaya girip girmediği
 async function getStudentItems(db, courseId, studentId) {
   const { rows } = await db.query(
     `SELECT a.id, a.title, a.due_at, a.weight, a.max_points, a.missing_counts_as_zero,
@@ -43,12 +43,13 @@ async function getStudentItems(db, courseId, studentId) {
        LEFT JOIN LATERAL (
          SELECT s.id AS submission_id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied
            FROM submissions s
-           LEFT JOIN grades g ON g.submission_id = s.id
+           -- Öğrenci görünümü: yalnızca geri verilmiş notlar
+           LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
           WHERE s.assignment_id = a.id AND s.student_id = $2
           ORDER BY s.version DESC
           LIMIT 1
        ) l ON TRUE
-      WHERE a.course_id = $1 AND a.is_published
+      WHERE a.course_id = $1 AND a.is_published AND is_assigned_to(a.id, $2)
       ORDER BY a.due_at ASC, a.id ASC`,
     [courseId, studentId],
   );

@@ -5,9 +5,10 @@ const { pool } = require('../db');
 const { AppError } = require('../errors');
 const { z } = require('zod');
 const { authenticate, requireCourseInstructor, requireEnrollment, validate } = require('../middleware');
-const { formatGrade } = require('../services/grades');
+const { formatGrade, returnGrades, notifyGradePosted } = require('../services/grades');
 const { formatFile, getFileStore } = require('../files');
 const { publishAssignment } = require('../services/publish');
+const { notify } = require('../notifications/notify');
 const { cents, loadRubricScores, withRubricScores } = require('../services/rubrics');
 const {
   formatAssignment,
@@ -21,6 +22,9 @@ const {
   validationError,
   assertFuture,
   assertSchedule,
+  withAssignees,
+  visibleStudentIds,
+  setAssignees,
 } = require('../services/assignments');
 
 const router = express.Router();
@@ -51,7 +55,8 @@ router.get('/:id', authenticate, validate({ params: idParamSchema }), async (req
 
   if (req.user.role === 'instructor') {
     if (base.instructor_id !== req.user.id) throw new AppError(403, 'FORBIDDEN', 'Bu ödevin eğitmeni değilsiniz');
-    const { rows: [row] } = await pool.query('SELECT * FROM assignments WHERE id = $1', [base.id]);
+    const { rows } = await pool.query('SELECT * FROM assignments WHERE id = $1', [base.id]);
+    const [row] = await withAssignees(pool, rows);
     return res.status(200).json({ assignment: formatAssignment(row) });
   }
 
@@ -61,8 +66,10 @@ router.get('/:id', authenticate, validate({ params: idParamSchema }), async (req
     [base.course_id, req.user.id],
   );
   if (rowCount === 0) throw new AppError(403, 'FORBIDDEN', 'Bu derse kayıtlı değilsiniz');
-  // Öğrenci taslak ödevi göremez
+  // Öğrenci taslak ödevi ve kendisine atanmamış ödevi göremez
   if (!base.is_published) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
+  const { rows: [assigned] } = await pool.query('SELECT is_assigned_to($1, $2) AS ok', [base.id, req.user.id]);
+  if (!assigned.ok) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
 
   const { rows: [row] } = await pool.query(`${STUDENT_ASSIGNMENT_SELECT} WHERE a.id = $1`, [base.id, req.user.id]);
   const { rows: files } = await pool.query(
@@ -117,16 +124,45 @@ router.patch(
     }
 
     const keys = Object.keys(changes).filter((k) => COLUMNS[k]);
-    if (keys.length === 0) return res.status(200).json({ assignment: formatAssignment(current) });
+    const assigneesChanged = changes.assigneeIds !== undefined;
+    if (keys.length === 0 && !assigneesChanged) {
+      const [row] = await withAssignees(pool, [current]);
+      return res.status(200).json({ assignment: formatAssignment(row) });
+    }
 
-    const sets = keys.map((k, i) => `${COLUMNS[k]} = $${i + 2}`);
-    // Yayın zamanı veriliyorsa ödev bu arada (ör. zamanlanmış işle) yayınlanmış olabilir
-    const draftOnly = changes.scheduledPublishAt ? ' AND is_published = FALSE' : '';
-    const { rows: [row] } = await pool.query(
-      `UPDATE assignments SET ${sets.join(', ')} WHERE id = $1${draftOnly} RETURNING *`,
-      [current.id, ...keys.map((k) => changes[k])],
-    );
-    if (!row) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödeve yayın zamanı verilemez');
+    const client = await pool.connect();
+    let row = current;
+    let newlyVisible = [];
+    try {
+      await client.query('BEGIN');
+      if (keys.length > 0) {
+        const sets = keys.map((k, i) => `${COLUMNS[k]} = $${i + 2}`);
+        // Yayın zamanı veriliyorsa ödev bu arada (ör. zamanlanmış işle) yayınlanmış olabilir
+        const draftOnly = changes.scheduledPublishAt ? ' AND is_published = FALSE' : '';
+        ({ rows: [row] } = await client.query(
+          `UPDATE assignments SET ${sets.join(', ')} WHERE id = $1${draftOnly} RETURNING *`,
+          [current.id, ...keys.map((k) => changes[k])],
+        ));
+        if (!row) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödeve yayın zamanı verilemez');
+      }
+      if (assigneesChanged) {
+        const before = new Set(await visibleStudentIds(client, current.id, current.course_id));
+        await setAssignees(client, current.id, current.course_id, changes.assigneeIds);
+        const after = await visibleStudentIds(client, current.id, current.course_id);
+        newlyVisible = after.filter((id) => !before.has(id));
+      }
+      [row] = await withAssignees(client, [row]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+    // Yayındaki ödeve sonradan eklenen öğrenciler de "Yeni ödev" bildirimi alır
+    if (row.is_published && newlyVisible.length > 0) {
+      await notify(newlyVisible, 'assignment_published', `Yeni ödev: ${row.title}`, row.id);
+    }
     res.status(200).json({ assignment: formatAssignment(row) });
   },
 );
@@ -158,13 +194,13 @@ router.post(
   validate({ params: idParamSchema }),
   async (req, res) => {
     // Kurallar ve bildirim zamanlanmış yayın işiyle ortaktır (services/publish.js)
-    const row = await publishAssignment(req.assignment.id);
+    const [row] = await withAssignees(pool, [await publishAssignment(req.assignment.id)]);
     res.status(200).json({ assignment: formatAssignment(row) });
   },
 );
 
 // Ödevi kopyala: ayarlar ve yönerge dosyaları yeni bir taslak ödeve kopyalanır.
-// Rubrik de kopyalanır. Teslimler, notlar, ek süreler ve zamanlanmış yayın kopyalanmaz.
+// Rubrik de kopyalanır; aynı derse kopyalanırsa atanan öğrenciler de. Teslimler, notlar, ek süreler ve zamanlanmış yayın kopyalanmaz.
 router.post(
   '/:id/duplicate',
   authenticate,
@@ -237,6 +273,15 @@ router.post(
            FROM rubric_criteria WHERE assignment_id = $1`,
         [source.id, row.id],
       );
+      // Atanan öğrenciler yalnızca aynı derse kopyalanırken aktarılır (başka dersin öğrencileri farklıdır)
+      if (courseId === source.course_id) {
+        await client.query(
+          `INSERT INTO assignment_assignees (assignment_id, student_id)
+           SELECT $2, student_id FROM assignment_assignees WHERE assignment_id = $1`,
+          [source.id, row.id],
+        );
+      }
+      [row] = await withAssignees(client, [row]);
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -264,12 +309,15 @@ router.post(
     }
     assertFuture(newDueAt, 'newDueAt');
 
-    const { rowCount } = await pool.query(
-      'SELECT 1 FROM enrollments WHERE course_id = $1 AND student_id = $2',
-      [assignment.course_id, studentId],
+    const { rows: [enrolled] } = await pool.query(
+      'SELECT is_assigned_to($3, student_id) AS assigned FROM enrollments WHERE course_id = $1 AND student_id = $2',
+      [assignment.course_id, studentId, assignment.id],
     );
-    if (rowCount === 0) {
+    if (!enrolled) {
       throw validationError([{ path: 'studentId', message: 'Öğrenci bu derse kayıtlı değil' }]);
+    }
+    if (!enrolled.assigned) {
+      throw validationError([{ path: 'studentId', message: 'Ödev bu öğrenciye atanmamış' }]);
     }
 
     // xmax = 0: satır yeni eklendi; aksi halde mevcut ek süre güncellendi
@@ -306,6 +354,7 @@ function gradeFromRow(r) {
     graded_by: r.grade_graded_by,
     graded_by_name: r.grade_graded_by_name,
     graded_at: r.grade_graded_at,
+    returned_at: r.grade_returned_at,
     updated_at: r.grade_updated_at,
   });
 }
@@ -323,11 +372,12 @@ function submissionFromRow(r) {
 const GRADE_COLUMNS = `
   g.id AS grade_id, g.points AS grade_points, g.late_penalty_applied AS grade_late_penalty_applied,
   g.graded_by AS grade_graded_by, gu.full_name AS grade_graded_by_name,
-  g.graded_at AS grade_graded_at, g.updated_at AS grade_updated_at
+  g.graded_at AS grade_graded_at, g.returned_at AS grade_returned_at, g.updated_at AS grade_updated_at
 `;
 
 const submissionsQuerySchema = z.object({
-  filter: z.enum(['ungraded', 'late', 'all']).default('all'),
+  // draft: notlanmış ama öğrenciye henüz geri verilmemiş
+  filter: z.enum(['ungraded', 'draft', 'late', 'all']).default('all'),
 });
 
 router.get(
@@ -354,7 +404,7 @@ router.get(
          LEFT JOIN submission_files f ON f.submission_id = s.id
          LEFT JOIN grades g ON g.submission_id = s.id
          LEFT JOIN users gu ON gu.id = g.graded_by
-        WHERE en.course_id = $2
+        WHERE en.course_id = $2 AND is_assigned_to($1, en.student_id)
         ORDER BY u.full_name, u.id`,
       [req.assignment.id, req.assignment.course_id],
     );
@@ -368,9 +418,37 @@ router.get(
       grade: withRubricScores(gradeFromRow(r), scores),
     }));
     if (filter === 'ungraded') items = items.filter((i) => i.latestSubmission && !i.grade);
+    if (filter === 'draft') items = items.filter((i) => i.grade && !i.grade.returnedAt);
     if (filter === 'late') items = items.filter((i) => i.status === 'late');
 
     res.status(200).json({ items });
+  },
+);
+
+const returnGradesSchema = z.object({
+  submissionIds: z.array(
+    z.number({ message: 'Teslim kimliği sayı olmalı' }).int('Teslim kimliği tam sayı olmalı').positive('Teslim kimliği pozitif olmalı'),
+    { message: 'submissionIds dizi olmalı' },
+  ).max(1000, 'En fazla 1000 teslim seçilebilir').optional(),
+}).optional();
+
+// Notları toplu geri ver: ödevdeki tüm taslak notlar (ya da yalnızca submissionIds) öğrencilere
+// açılır ve her öğrenciye grade_posted bildirimi gider. Taslak olmayan/başka ödevin teslimleri atlanır.
+router.post(
+  '/:id/return-grades',
+  authenticate,
+  requireCourseInstructor('assignment'),
+  validate({ params: idParamSchema, body: returnGradesSchema }),
+  async (req, res) => {
+    const submissionIds = req.body?.submissionIds ?? null;
+    const returned = await returnGrades(pool, {
+      assignmentId: req.assignment.id, submissionIds, userId: req.user.id,
+    });
+    await notifyGradePosted(returned);
+    res.status(200).json({
+      returnedCount: returned.length,
+      submissionIds: returned.map((r) => r.submissionId),
+    });
   },
 );
 
@@ -386,7 +464,8 @@ router.get(
               ${GRADE_COLUMNS}
          FROM submissions s
          LEFT JOIN submission_files f ON f.submission_id = s.id
-         LEFT JOIN grades g ON g.submission_id = s.id
+         -- Taslak (geri verilmemiş) not öğrenciye hiç gösterilmez; varlığı da sızdırılmaz
+         LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
          LEFT JOIN users gu ON gu.id = g.graded_by
         WHERE s.assignment_id = $1 AND s.student_id = $2
         ORDER BY s.version DESC`,

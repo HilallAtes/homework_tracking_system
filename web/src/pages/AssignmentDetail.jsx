@@ -251,7 +251,11 @@ export default function AssignmentDetail() {
                       {s.grade.latePenaltyApplied > 0 && ` (−${s.grade.latePenaltyApplied} ceza)`}
                     </span>
                   ) : (
-                    i === 0 && <span className="badge bg-amber-100 text-amber-700">Değerlendirme bekliyor</span>
+                    i === 0 && (
+                      <span className="badge bg-amber-100 text-amber-700" data-testid="grade-pending">
+                        Not henüz geri verilmedi
+                      </span>
+                    )
                   )}
                 </div>
                 {s.grade?.rubricScores?.length > 0 && (

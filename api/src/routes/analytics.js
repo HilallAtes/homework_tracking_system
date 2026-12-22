@@ -53,7 +53,7 @@ router.get(
             ORDER BY version DESC LIMIT 1
          ) s ON TRUE
          JOIN submission_files f ON f.submission_id = s.id
-        WHERE en.course_id = $2
+        WHERE en.course_id = $2 AND is_assigned_to($1, en.student_id)
         ORDER BY u.full_name, u.id`,
       [req.assignment.id, req.assignment.course_id],
     );
