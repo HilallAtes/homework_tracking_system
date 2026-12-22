@@ -22,17 +22,18 @@ async function getCourseStats(db, courseId, now = new Date()) {
     getClassAverage(db, courseId),
     getCourseAverages(db, courseId),
     // Öğrencinin son sürümüne göre: teslim sayısı (geçler dahil), geç sayısı,
-    // notlanan sayısı ve ceza sonrası notların azami puana göre yüzde ortalaması
+    // notlanan sayısı (taslaklar dahil), geri verilen sayısı ve ceza sonrası notların azami puana göre yüzde ortalaması
     db.query(
       `SELECT a.id, a.title, a.due_at,
               COUNT(l.id)::int AS submitted_count,
               COUNT(l.id) FILTER (WHERE l.is_late)::int AS late_count,
               COUNT(l.grade_id)::int AS graded_count,
+              COUNT(l.grade_id) FILTER (WHERE l.returned_at IS NOT NULL)::int AS returned_count,
               ROUND(AVG((l.points - l.late_penalty_applied) * 100.0 / a.max_points), 2) AS average_percent
          FROM assignments a
          LEFT JOIN enrollments e ON e.course_id = a.course_id
          LEFT JOIN LATERAL (
-           SELECT s.id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied
+           SELECT s.id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied, g.returned_at
              FROM submissions s
              LEFT JOIN grades g ON g.submission_id = s.id
             WHERE s.assignment_id = a.id AND s.student_id = e.student_id
@@ -80,6 +81,7 @@ async function getCourseStats(db, courseId, now = new Date()) {
       missingCount: studentCount - a.submitted_count,
       submissionRate: studentCount === 0 ? 0 : round2(a.submitted_count / studentCount),
       gradedCount: a.graded_count,
+      returnedCount: a.returned_count,
       averagePercent: a.average_percent === null ? null : Number(a.average_percent),
     })),
     gradeDistribution: buildDistribution(averages.map((s) => s.average)),
@@ -107,7 +109,8 @@ async function buildGradebookCsv(db, courseId) {
       [courseId],
     ),
     getCourseAverages(db, courseId),
-    // Öğrencinin her ödevdeki SON sürümünün notu (finalPoints)
+    // Öğrencinin her ödevdeki SON sürümünün notu (finalPoints). Eğitmen çıktısıdır: taslak
+    // notlar da yazılır; Ortalama sütunu ise yalnızca geri verilmiş notlarla hesaplanır.
     db.query(
       `SELECT e.student_id, a.id AS assignment_id,
               ROUND(g.points - g.late_penalty_applied, 2) AS final_points

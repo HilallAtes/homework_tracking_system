@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronDown, ChevronUp, Download, TimerReset } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Download, Loader2, Send, TimerReset } from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import ExtensionModal from '../components/ExtensionModal';
 import FeedbackThread from '../components/FeedbackThread';
@@ -94,6 +94,7 @@ function GradingTable({ assignmentId }) {
   const [extRow, setExtRow] = useState(null);
   const [openFeedback, setOpenFeedback] = useState(null);
   const [reloads, setReloads] = useState(0);
+  const [returning, setReturning] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -132,6 +133,21 @@ function GradingTable({ assignmentId }) {
 
   const submitted = items.filter((r) => r.latestSubmission).length;
   const graded = items.filter((r) => r.grade).length;
+  const drafts = items.filter((r) => r.grade && !r.grade.returnedAt);
+
+  // Taslak notları öğrencilere açar; ids verilmezse ödevdeki tüm taslaklar (sunucu karar verir)
+  const returnGrades = async (ids) => {
+    setReturning(true);
+    try {
+      const { returnedCount } = await services.returnAssignmentGrades(assignment.id, ids);
+      toast('success', returnedCount > 0 ? `${returnedCount} not geri verildi.` : 'Geri verilecek taslak not yok.');
+      await load();
+    } catch (e) {
+      toast('error', getErrorMessage(e));
+    } finally {
+      setReturning(false);
+    }
+  };
 
   return (
     <div className="space-y-6" data-testid="grading-table">
@@ -146,22 +162,41 @@ function GradingTable({ assignmentId }) {
           <h1 className="text-xl font-bold sm:text-2xl">{assignment.title}</h1>
           <p className="text-sm text-slate-500">
             Son teslim: {fmtDate(assignment.dueAt)} • {submitted} teslim • {graded} notlu
+            {drafts.length > 0 && ` • ${drafts.length} taslak`}
             {assignment.latePolicy === 'penalty' &&
               ` • geç teslime %${assignment.latePenaltyPercent} ceza (sunucu hesaplar)`}
             {rubric.length > 0 && ` • rubrikle notlandırılır (${rubric.length} ölçüt)`}
           </p>
         </div>
-        <select
-          className="input !w-auto"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          aria-label="Filtre"
-          data-testid="grading-filter"
-        >
-          <option value="all">Tümü</option>
-          <option value="ungraded">Notlanmamış</option>
-          <option value="late">Geç teslim</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {drafts.length > 0 && (
+            <button
+              className="btn btn-primary"
+              onClick={() =>
+                returnGrades(
+                  filter === 'all' || filter === 'draft' ? undefined : drafts.map((r) => r.latestSubmission.id),
+                )
+              }
+              disabled={returning}
+              data-testid="return-all"
+            >
+              {returning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}{' '}
+              {`Tümünü geri ver (${drafts.length})`}
+            </button>
+          )}
+          <select
+            className="input !w-auto"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            aria-label="Filtre"
+            data-testid="grading-filter"
+          >
+            <option value="all">Tümü</option>
+            <option value="ungraded">Notlanmamış</option>
+            <option value="draft">Geri verilmemiş</option>
+            <option value="late">Geç teslim</option>
+          </select>
+        </div>
       </div>
 
       <GradeStatsCard assignmentId={assignment.id} refreshKey={reloads} />
@@ -216,11 +251,41 @@ function GradingTable({ assignmentId }) {
                     {r.latestSubmission.file && ` • ${fmtSize(r.latestSubmission.file.sizeBytes)}`}
                   </p>
                   {r.grade && (
-                    <p className="mt-1 text-xs text-slate-600" data-testid="grade-final">
-                      Puan {r.grade.points}
-                      {r.grade.latePenaltyApplied > 0 && ` − ${r.grade.latePenaltyApplied} ceza`} ={' '}
-                      <b>{r.grade.finalPoints}</b>
-                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      <span data-testid="grade-final">
+                        Puan {r.grade.points}
+                        {r.grade.latePenaltyApplied > 0 && ` − ${r.grade.latePenaltyApplied} ceza`} ={' '}
+                        <b>{r.grade.finalPoints}</b>
+                      </span>
+                      {r.grade.returnedAt ? (
+                        <span
+                          className="badge bg-emerald-100 text-emerald-700"
+                          title={`Geri verildi: ${fmtDate(r.grade.returnedAt)}`}
+                          data-testid="grade-state"
+                        >
+                          Geri verildi
+                        </span>
+                      ) : (
+                        <>
+                          <span
+                            className="badge bg-slate-100 text-slate-600"
+                            title="Öğrenci bu notu henüz göremez"
+                            data-testid="grade-state"
+                          >
+                            Taslak
+                          </span>
+                          <button
+                            type="button"
+                            className="text-indigo-600 hover:underline disabled:opacity-50"
+                            disabled={returning}
+                            onClick={() => returnGrades([r.latestSubmission.id])}
+                            data-testid="return-one"
+                          >
+                            Geri ver
+                          </button>
+                        </>
+                      )}
+                    </div>
                   )}
                 </div>
                 <GradeForm
@@ -228,8 +293,9 @@ function GradingTable({ assignmentId }) {
                   maxPoints={assignment.maxPoints}
                   rubric={rubric}
                   initialRubricScores={r.grade?.rubricScores}
-                  onSave={async (points, rubricScores) => {
-                    const res = await services.gradeSubmission(r.latestSubmission.id, points, rubricScores);
+                  returned={Boolean(r.grade?.returnedAt)}
+                  onSave={async (points, rubricScores, opts) => {
+                    const res = await services.gradeSubmission(r.latestSubmission.id, points, rubricScores, opts);
                     await load();
                     return res;
                   }}

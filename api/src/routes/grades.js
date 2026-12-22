@@ -18,10 +18,11 @@ const feedbackBodySchema = z.object({
     .max(2000, 'Yorum en fazla 2000 karakter olabilir'),
 });
 
-// Not yoksa 404; dersin eğitmeni ve notun sahibi öğrenci dışındakiler 403
+// Not yoksa 404; dersin eğitmeni ve notun sahibi öğrenci dışındakiler 403.
+// Taslak (geri verilmemiş) not öğrenci için yok sayılır (404): geri bildirim de not geri verilince açılır.
 async function loadGradeForParticipant(req) {
   const { rows: [grade] } = await pool.query(
-    `SELECT g.id, s.student_id, c.instructor_id
+    `SELECT g.id, g.returned_at, s.student_id, c.instructor_id
        FROM grades g
        JOIN submissions s ON s.id = g.submission_id
        JOIN assignments a ON a.id = s.assignment_id
@@ -33,6 +34,7 @@ async function loadGradeForParticipant(req) {
   const isInstructor = req.user.role === 'instructor' && grade.instructor_id === req.user.id;
   const isOwner = req.user.role === 'student' && grade.student_id === req.user.id;
   if (!isInstructor && !isOwner) throw new AppError(403, 'FORBIDDEN', 'Bu nota erişim yetkiniz yok');
+  if (isOwner && grade.returned_at === null) throw new AppError(404, 'NOT_FOUND', 'Not bulunamadı');
   return grade;
 }
 

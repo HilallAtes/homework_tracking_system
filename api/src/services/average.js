@@ -43,7 +43,8 @@ async function getStudentItems(db, courseId, studentId) {
        LEFT JOIN LATERAL (
          SELECT s.id AS submission_id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied
            FROM submissions s
-           LEFT JOIN grades g ON g.submission_id = s.id
+           -- Öğrenci görünümü: yalnızca geri verilmiş notlar
+           LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
           WHERE s.assignment_id = a.id AND s.student_id = $2
           ORDER BY s.version DESC
           LIMIT 1

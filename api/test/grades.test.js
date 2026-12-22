@@ -29,8 +29,9 @@ async function createUser(name, role) {
 }
 
 const as = (u) => ({ Authorization: `Bearer ${u.token}` });
+// Notlar geri verme akışından önceki davranışla (not hemen öğrenciye açılır) test edilir
 const grade = (user, submissionId, points) => request(app)
-  .put(`/api/submissions/${submissionId}/grade`).set(as(user)).send({ points });
+  .put(`/api/submissions/${submissionId}/grade`).set(as(user)).send({ points, returnNow: true });
 
 let hoca; let hoca2; let ali; let veli; let courseId; let assignmentId;
 

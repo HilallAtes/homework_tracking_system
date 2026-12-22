@@ -23,8 +23,9 @@ async function setup(request, overrides) {
   return { course, assignment };
 }
 
+// Not hemen geri verilir (returnNow); taslak notu öğrenci karnesinde görmez (#84).
 async function grade(request, submissionId, points) {
-  return request.put(`/api/submissions/${submissionId}/grade`, { headers: instructor.headers, data: { points } });
+  return request.put(`/api/submissions/${submissionId}/grade`, { headers: instructor.headers, data: { points, returnNow: true } });
 }
 
 async function myAverage(request, courseId, student) {
