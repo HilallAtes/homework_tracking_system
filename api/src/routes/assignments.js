@@ -6,8 +6,8 @@ const { AppError } = require('../errors');
 const { z } = require('zod');
 const { authenticate, requireCourseInstructor, requireEnrollment, validate } = require('../middleware');
 const { formatGrade } = require('../services/grades');
-const { formatFile } = require('../files');
-const { notify } = require('../notifications/notify');
+const { formatFile, getFileStore } = require('../files');
+const { publishAssignment } = require('../services/publish');
 const { cents, loadRubricScores, withRubricScores } = require('../services/rubrics');
 const {
   formatAssignment,
@@ -17,8 +17,10 @@ const {
   updateAssignmentSchema,
   extensionSchema,
   idParamSchema,
+  duplicateAssignmentSchema,
   validationError,
   assertFuture,
+  assertSchedule,
 } = require('../services/assignments');
 
 const router = express.Router();
@@ -36,6 +38,7 @@ const COLUMNS = {
   lateWindowHours: 'late_window_hours',
   latePenaltyPercent: 'late_penalty_percent',
   missingCountsAsZero: 'missing_counts_as_zero',
+  scheduledPublishAt: 'scheduled_publish_at',
 };
 
 router.get('/:id', authenticate, validate({ params: idParamSchema }), async (req, res) => {
@@ -79,6 +82,18 @@ router.patch(
     const changes = req.body;
 
     if (changes.dueAt) assertFuture(changes.dueAt, 'dueAt');
+    // Zamanlanmış yayın: yeni değer gönderildiyse tüm kurallar, yalnızca teslim tarihi
+    // değiştiyse mevcut yayın zamanının yeni teslim tarihinden önce kalması denetlenir.
+    if (changes.scheduledPublishAt) {
+      assertSchedule({
+        scheduledPublishAt: changes.scheduledPublishAt,
+        dueAt: changes.dueAt ?? current.due_at,
+        isPublished: current.is_published,
+      });
+    } else if (changes.dueAt && changes.scheduledPublishAt === undefined && current.scheduled_publish_at
+      && current.scheduled_publish_at >= changes.dueAt) {
+      throw validationError([{ path: 'dueAt', message: 'Teslim tarihi zamanlanmış yayın zamanından sonra olmalı' }]);
+    }
     // Geç teslim kuralları mevcut + yeni değerlerle birlikte denetlenir
     const issues = lateRuleIssues({
       latePolicy: changes.latePolicy ?? current.late_policy,
@@ -105,10 +120,13 @@ router.patch(
     if (keys.length === 0) return res.status(200).json({ assignment: formatAssignment(current) });
 
     const sets = keys.map((k, i) => `${COLUMNS[k]} = $${i + 2}`);
+    // Yayın zamanı veriliyorsa ödev bu arada (ör. zamanlanmış işle) yayınlanmış olabilir
+    const draftOnly = changes.scheduledPublishAt ? ' AND is_published = FALSE' : '';
     const { rows: [row] } = await pool.query(
-      `UPDATE assignments SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+      `UPDATE assignments SET ${sets.join(', ')} WHERE id = $1${draftOnly} RETURNING *`,
       [current.id, ...keys.map((k) => changes[k])],
     );
+    if (!row) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödeve yayın zamanı verilemez');
     res.status(200).json({ assignment: formatAssignment(row) });
   },
 );
@@ -139,33 +157,96 @@ router.post(
   requireCourseInstructor('assignment'),
   validate({ params: idParamSchema }),
   async (req, res) => {
+    // Kurallar ve bildirim zamanlanmış yayın işiyle ortaktır (services/publish.js)
+    const row = await publishAssignment(req.assignment.id);
+    res.status(200).json({ assignment: formatAssignment(row) });
+  },
+);
+
+// Ödevi kopyala: ayarlar ve yönerge dosyaları yeni bir taslak ödeve kopyalanır.
+// Rubrik de kopyalanır. Teslimler, notlar, ek süreler ve zamanlanmış yayın kopyalanmaz.
+router.post(
+  '/:id/duplicate',
+  authenticate,
+  requireCourseInstructor('assignment'),
+  validate({ params: idParamSchema, body: duplicateAssignmentSchema }),
+  async (req, res) => {
+    const source = req.assignment;
+    const body = req.body ?? {};
+    const courseId = body.courseId ?? source.course_id;
+
+    if (courseId !== source.course_id) {
+      const { rows: [course] } = await pool.query('SELECT id, instructor_id FROM courses WHERE id = $1', [courseId]);
+      if (!course) throw new AppError(404, 'NOT_FOUND', 'Hedef ders bulunamadı');
+      if (course.instructor_id !== req.user.id) throw new AppError(403, 'FORBIDDEN', 'Hedef dersin eğitmeni değilsiniz');
+    }
+
+    const dueAt = body.dueAt ?? source.due_at;
+    assertFuture(dueAt, 'dueAt');
+    const title = body.title ?? source.title;
+
+    const { rows: sourceFiles } = await pool.query(
+      'SELECT * FROM assignment_files WHERE assignment_id = $1 ORDER BY id',
+      [source.id],
+    );
+
+    // Dosyalar önce diske kopyalanır; veritabanı yazımı başarısız olursa kopyalar silinir
+    const store = getFileStore();
+    const copied = [];
+    const removeCopies = () => Promise.all(copied.map((name) => store.remove('assignments', name).catch(() => {})));
+    try {
+      for (const f of sourceFiles) copied.push(await store.copy('assignments', f.stored_name));
+    } catch (err) {
+      await removeCopies();
+      if (err.code === 'ENOENT') {
+        throw new AppError(409, 'FILE_MISSING', 'Kaynak ödevin yönerge dosyalarından biri depoda bulunamadı');
+      }
+      throw err;
+    }
+
     const client = await pool.connect();
     let row;
-    let studentIds;
+    const files = [];
     try {
       await client.query('BEGIN');
-      ({ rows: [row] } = await client.query('SELECT * FROM assignments WHERE id = $1 FOR UPDATE', [req.assignment.id]));
-      if (row.is_published) throw new AppError(409, 'ALREADY_PUBLISHED', 'Ödev zaten yayında');
-      assertFuture(row.due_at, 'dueAt');
       ({ rows: [row] } = await client.query(
-        'UPDATE assignments SET is_published = TRUE, published_at = now() WHERE id = $1 RETURNING *',
-        [row.id],
+        `INSERT INTO assignments (
+           course_id, title, description, due_at, weight, max_points, allowed_extensions,
+           max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero
+         )
+         SELECT $2, $3, description, $4, weight, max_points, allowed_extensions,
+                max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero
+           FROM assignments WHERE id = $1
+         RETURNING *`,
+        [source.id, courseId, title, dueAt],
       ));
-      ({ rows: studentIds } = await client.query(
-        'SELECT student_id FROM enrollments WHERE course_id = $1',
-        [row.course_id],
-      ));
+      for (const [i, f] of sourceFiles.entries()) {
+        const { rows: [file] } = await client.query(
+          `INSERT INTO assignment_files
+             (assignment_id, uploaded_by, stored_name, original_name, ext, size_bytes, checksum_sha256)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING *`,
+          [row.id, req.user.id, copied[i], f.original_name, f.ext, f.size_bytes, f.checksum_sha256],
+        );
+        files.push(file);
+      }
+      // Rubrik de kopyalanır (ölçütler ve düzeyler; puanlar kopyalanmaz)
+      await client.query(
+        `INSERT INTO rubric_criteria (assignment_id, position, title, description, max_points, levels)
+         SELECT $2, position, title, description, max_points, levels
+           FROM rubric_criteria WHERE assignment_id = $1`,
+        [source.id, row.id],
+      );
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
+      await removeCopies();
       throw err;
     } finally {
       client.release();
     }
 
-    // Bildirim commit'ten sonra gider; hata fırlatmaz
-    await notify(studentIds.map((r) => r.student_id), 'assignment_published', `Yeni ödev: ${row.title}`, row.id);
-    res.status(200).json({ assignment: formatAssignment(row) });
+    res.status(201).json({ assignment: formatAssignment(row), files: files.map(formatFile) });
   },
 );
 

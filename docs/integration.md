@@ -111,20 +111,21 @@ flowchart LR
     P[POST /assignments/:id/publish] -->|commit sonrası| NT[notify]
     G[PUT /submissions/:id/grade] -->|commit sonrası| NT
     CR[node-cron<br/>her saat başı] --> R[sendDeadlineReminders] --> NT
+    CP[node-cron<br/>her dakika] --> SP[publishScheduledAssignments] --> NT
     NT --> T[(notifications)]
     T --> U["GET /api/notifications<br/>PATCH /:id/read, /read-all"]
 ```
 
 | `kind` | Tetikleyen | Alıcı | `relatedId` |
 |---|---|---|---|
-| `assignment_published` | ödev yayınlanınca | dersin tüm öğrencileri | ödev |
+| `assignment_published` | ödev yayınlanınca (elle ya da zamanlanmış yayın işiyle) | dersin tüm öğrencileri | ödev |
 | `grade_posted` | not girilince / güncellenince | ilgili öğrenci | teslim |
 | `deadline_reminder` | cron, teslime ≤ 24 saat kala | kayıtlı, aktif, teslim etmemiş öğrenciler | ödev |
 | `announcement` | eğitmen derse duyuru paylaşınca | dersin tüm öğrencileri | ders |
 
 - `notify()` asla hata fırlatmaz. Bildirim yazılamazsa ana işlem geri alınmaz, hata loglanır.
 - `deadline_reminder` bir öğrenciye bir ödev için yalnızca bir kez gider (`notifications_deadline_reminder_once` indeksi).
-- Hatırlatma işi `CRON_ENABLED=false` ile kapatılır. Birden fazla API kopyası çalıştırılırsa yalnızca birinde açık bırakılmalıdır.
+- Hatırlatma ve zamanlanmış yayın işleri `CRON_ENABLED=false` ile birlikte kapatılır. Birden fazla API kopyası çalıştırılırsa yalnızca birinde açık bırakılmalıdır.
 - Demo için saati beklemeden: `cd api && npm run cron:reminders -- 2026-11-01T21:00:00Z`
 
 ## Ortam değişkenleri
