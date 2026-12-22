@@ -24,6 +24,7 @@ Ortak hata biçimi:
 - [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
 - [Raporlar](#raporlar)
+- [Duyurular](#duyurular)
 - [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
 - [Dosya yükleme hata kodları (#13)](#dosya-yükleme-hata-kodları-13)
 - [Katmanlar arası fonksiyonlar](#katmanlar-arası-fonksiyonlar)
@@ -846,6 +847,93 @@ Ali Yılmaz;ali.yilmaz@ogr.edu.tr;72;90,5;81,25
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (JSON hata biçiminde)
 
+## Duyurular
+
+Ders sayfasındaki "Duyurular" bölümü (Teams'teki sınıf kanalı gönderileri gibi). Duyuruyu dersin eğitmeni paylaşır, düzenler, sabitler ve siler; dersin eğitmeni ve derse kayıtlı öğrenciler okur ve yorum yazar. Admin ve derse kayıtsız kullanıcılar `403 FORBIDDEN` alır. Yeni duyuru, derse kayıtlı tüm öğrencilere `announcement` türünde bildirim olarak gider (yalnızca uygulama içi; e-posta gönderilmez, `assignment_published` gibi).
+
+**Announcement**
+
+```json
+{
+  "id": 5,
+  "courseId": 3,
+  "title": "Vize tarihi değişti",
+  "body": "Vize 12 Aralık'a ertelendi.",
+  "isPinned": true,
+  "author": { "id": 2, "fullName": "Dr. Ayşe Demir" },
+  "commentCount": 2,
+  "createdAt": "2026-12-10T10:00:00.000Z",
+  "updatedAt": "2026-12-10T10:00:00.000Z"
+}
+```
+
+| Alan | Kural |
+|---|---|
+| `title` | Boş olamaz, en fazla 200 karakter |
+| `body` | Boş olamaz, en fazla 10000 karakter; satır sonları korunur |
+| `isPinned` | İsteğe bağlı, varsayılan `false`. Sabitlenen duyurular listede başta durur |
+| `updatedAt` | Yalnızca `title` / `body` değişince güncellenir; sabitleme değiştirmez (arayüz "düzenlendi" gösterir) |
+
+**AnnouncementComment**
+
+```json
+{
+  "id": 9,
+  "announcementId": 5,
+  "body": "Hangi salonda?",
+  "author": { "id": 7, "fullName": "Ali Yılmaz", "role": "student" },
+  "createdAt": "2026-12-10T11:00:00.000Z"
+}
+```
+
+Yorumlar düzdür (yanıt zinciri yok); `body` boş olamaz, en fazla 2000 karakter.
+
+### `GET /api/courses/:id/announcements` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "items": [Announcement] }`. Sıralama: önce sabitlenenler, sonra en yeni.
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `POST /api/courses/:id/announcements` — dersin eğitmeni
+
+İstek: `{ "title": "...", "body": "...", "isPinned": false }`. Kayıttan sonra derse kayıtlı öğrencilere `notify()` ile `announcement` bildirimi gider (başlık: `Yeni duyuru (CEN317): <başlık>`, `relatedId`: ders id'si).
+
+Yanıt `201`: `{ "announcement": Announcement }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `PATCH /api/announcements/:id` — dersin eğitmeni
+
+İstek: `title`, `body`, `isPinned` alanlarından istenenler; yalnızca gönderilenler değişir.
+
+Yanıt `200`: `{ "announcement": Announcement }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `DELETE /api/announcements/:id` — dersin eğitmeni
+
+Duyuru yorumlarıyla birlikte silinir. Yanıt `204`
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `GET /api/announcements/:id/comments` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "items": [AnnouncementComment] }`, eskiden yeniye.
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `POST /api/announcements/:id/comments` — dersin eğitmeni, kayıtlı öğrenci
+
+İstek: `{ "body": "..." }` → Yanıt `201`: `{ "comment": AnnouncementComment }`
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `DELETE /api/announcements/:id/comments/:commentId` — yorumun sahibi, dersin eğitmeni
+
+Öğrenci yalnızca kendi yorumunu, eğitmen dersteki her yorumu silebilir. Yanıt `204`
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (yorum yoksa ya da başka duyuruya aitse)
+
 ## Ders kaynakları ve güncel gelişmeler
 
 Ders sayfasında iki kart: hakemli makale önerileri ve alandaki son gelişmeler. Veri sunucu tarafında ücretsiz, anahtar gerektirmeyen kaynaklardan çekilir; tarayıcı dış sitelere istek atmaz (CSP `connect-src 'self'` korunur).
@@ -943,8 +1031,8 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 }
 ```
 
-- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`
-- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si. Arayüz bildirime tıklanınca buna göre yönlendirir.
+- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`
+- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider). Arayüz bildirime tıklanınca buna göre yönlendirir.
 
 `GET /api/notifications?unread=true&page=1&pageSize=20` — en yeni önce, sayfalı. `unread=true` yalnızca okunmamışları döner. Zil rozetindeki sayı için her yanıtta `unreadCount` gelir:
 
@@ -1035,8 +1123,8 @@ Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önc
 `api/src/notifications/notify.js`
 
 - `userIds`: alıcı kullanıcı id dizisi (boş dizi geçerli, hiçbir şey yapmaz)
-- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`
-- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`) ya da teslim id'si (`grade_posted`)
+- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`
+- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`)
 - Asla hata fırlatmaz; bildirim başarısız olsa da ana işlem geri alınmaz. Üye 2 bu fonksiyonu kendi transaction'ı **commit edildikten sonra** çağırır.
 
 ### Middleware ve yardımcılar — Üye 2 → Üye 3

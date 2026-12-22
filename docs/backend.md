@@ -195,7 +195,7 @@ erDiagram
   notifications {
     int id PK
     int user_id FK
-    text kind "assignment_published|grade_posted|deadline_reminder"
+    text kind "assignment_published|grade_posted|deadline_reminder|announcement"
     text title
     int related_id
     bool is_read

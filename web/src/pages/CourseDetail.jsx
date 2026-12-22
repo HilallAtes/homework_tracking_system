@@ -15,6 +15,7 @@ import {
 import { services, getErrorMessage, toast } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
+import CourseAnnouncements from '../components/CourseAnnouncements';
 import CourseInsights from '../components/CourseInsights';
 import RubricEditor from '../components/RubricEditor';
 import Spinner from '../components/Spinner';
@@ -23,7 +24,7 @@ import { fmtDate } from '../lib/format';
 
 export default function CourseDetail() {
   const { id } = useParams();
-  const { role } = useAuth();
+  const { role, user } = useAuth();
   const isInstructor = role === 'instructor';
   const [course, setCourse] = useState(null);
   const [assignments, setAssignments] = useState([]);
@@ -129,6 +130,9 @@ export default function CourseDetail() {
           </button>
         )}
       </div>
+
+      {/* Duyurular: dersin eğitmeni ve kayıtlı öğrenciler (admin göremez) */}
+      {role !== 'admin' && <CourseAnnouncements courseId={course.id} isInstructor={isInstructor} userId={user?.id} />}
 
       {role !== 'admin' && (
         <div className="card space-y-4">
