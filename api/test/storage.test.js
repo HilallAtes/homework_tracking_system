@@ -32,7 +32,7 @@ function tmpFile(content, originalname = 'odev.pdf') {
 
 describe('save', () => {
   test('klasörler oluşturulur', () => {
-    expect(ls('.').sort()).toEqual(['assignments', 'submissions']);
+    expect(ls('.').sort()).toEqual(['assignments', 'materials', 'submissions']);
   });
 
   test('dosya submissions/<uuid> adına taşınır, tmp boşalır', async () => {
