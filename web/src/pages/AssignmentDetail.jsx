@@ -14,10 +14,69 @@ const LATE_POLICY_TEXT = (a) =>
     ? `Süre bitince ${a.lateWindowHours} saat daha geç teslim kabul edilir; geç teslime %${a.latePenaltyPercent} ceza uygulanır.`
     : 'Süre bitince teslim kapanır.';
 
+/* Ödevin rubriği: ölçütler, puanları ve performans düzeyleri */
+function RubricView({ criteria, maxPoints }) {
+  return (
+    <div className="card" data-testid="rubric-view">
+      <h2 className="mb-1 text-lg font-semibold">Dereceli puanlama anahtarı (rubrik)</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        Ödeviniz bu ölçütlere göre {maxPoints} puan üzerinden değerlendirilir.
+      </p>
+      <ul className="divide-y divide-slate-100">
+        {criteria.map((c) => (
+          <li key={c.id} className="py-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">{c.title}</p>
+                {c.description && <p className="text-xs text-slate-500">{c.description}</p>}
+              </div>
+              <span className="badge shrink-0 bg-slate-100 text-slate-700">{c.maxPoints} puan</span>
+            </div>
+            {c.levels.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {c.levels.map((l, i) => (
+                  <span key={i} className="rounded-full border border-slate-200 px-2 py-0.5 text-xs text-slate-600">
+                    {l.label}: {l.points}
+                  </span>
+                ))}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/* Notun ölçüt bazında dökümü */
+function RubricBreakdown({ criteria, scores }) {
+  const byId = new Map(criteria.map((c) => [c.id, c]));
+  return (
+    <table className="w-full text-left text-xs" data-testid="rubric-breakdown">
+      <tbody className="divide-y divide-slate-100">
+        {scores.map((s) => {
+          const c = byId.get(s.criterionId);
+          return (
+            <tr key={s.criterionId}>
+              <td className="py-1 pr-2 font-medium">{c?.title ?? 'Ölçüt'}</td>
+              <td className="py-1 pr-2 whitespace-nowrap">
+                {s.points}
+                {c && ` / ${c.maxPoints}`}
+              </td>
+              <td className="py-1 text-slate-500">{s.comment}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export default function AssignmentDetail() {
   const { id } = useParams();
   const [assignment, setAssignment] = useState(null);
   const [history, setHistory] = useState([]);
+  const [rubric, setRubric] = useState([]);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -27,10 +86,12 @@ export default function AssignmentDetail() {
   const load = useCallback(async () => {
     try {
       const sentAt = Date.now();
-      const [{ assignment: a }, mine, time] = await Promise.all([
+      const [{ assignment: a }, mine, time, rub] = await Promise.all([
         services.getAssignment(id),
         services.getMySubmissions(id),
         services.getServerTime(),
+        // Rubrik yüklenemezse sayfa yine açılır
+        services.getRubric(id).catch(() => ({ rubric: { criteria: [] } })),
       ]);
       // Sunucu saati farkı (GET /api/time): geri sayım istemci saatine değil sunucuya göre işler.
       // İstek süresinin yarısı kadar düzeltme yapılır.
@@ -38,6 +99,7 @@ export default function AssignmentDetail() {
       setOffset(new Date(time.now).getTime() - (sentAt + receivedAt) / 2);
       setAssignment(a);
       setHistory(mine.items);
+      setRubric(rub.rubric.criteria);
       setError('');
     } catch (e) {
       setError(getErrorMessage(e));
@@ -112,6 +174,8 @@ export default function AssignmentDetail() {
           </div>
         )}
       </div>
+
+      {rubric.length > 0 && <RubricView criteria={rubric} maxPoints={a.maxPoints} />}
 
       <CountdownTimer
         deadline={a.effectiveDueAt}
@@ -190,6 +254,9 @@ export default function AssignmentDetail() {
                     i === 0 && <span className="badge bg-amber-100 text-amber-700">Değerlendirme bekliyor</span>
                   )}
                 </div>
+                {s.grade?.rubricScores?.length > 0 && (
+                  <RubricBreakdown criteria={rubric} scores={s.grade.rubricScores} />
+                )}
                 {s.grade && <FeedbackThread gradeId={s.grade.id} />}
               </li>
             ))}
