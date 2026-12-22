@@ -5,7 +5,7 @@ const { pool } = require('../db');
 const { AppError } = require('../errors');
 const { z } = require('zod');
 const { authenticate, requireCourseInstructor, requireEnrollment, validate } = require('../middleware');
-const { formatGrade } = require('../services/grades');
+const { formatGrade, returnGrades, notifyGradePosted } = require('../services/grades');
 const { formatFile, getFileStore } = require('../files');
 const { publishAssignment } = require('../services/publish');
 const { cents, loadRubricScores, withRubricScores } = require('../services/rubrics');
@@ -306,6 +306,7 @@ function gradeFromRow(r) {
     graded_by: r.grade_graded_by,
     graded_by_name: r.grade_graded_by_name,
     graded_at: r.grade_graded_at,
+    returned_at: r.grade_returned_at,
     updated_at: r.grade_updated_at,
   });
 }
@@ -323,11 +324,12 @@ function submissionFromRow(r) {
 const GRADE_COLUMNS = `
   g.id AS grade_id, g.points AS grade_points, g.late_penalty_applied AS grade_late_penalty_applied,
   g.graded_by AS grade_graded_by, gu.full_name AS grade_graded_by_name,
-  g.graded_at AS grade_graded_at, g.updated_at AS grade_updated_at
+  g.graded_at AS grade_graded_at, g.returned_at AS grade_returned_at, g.updated_at AS grade_updated_at
 `;
 
 const submissionsQuerySchema = z.object({
-  filter: z.enum(['ungraded', 'late', 'all']).default('all'),
+  // draft: notlanmış ama öğrenciye henüz geri verilmemiş
+  filter: z.enum(['ungraded', 'draft', 'late', 'all']).default('all'),
 });
 
 router.get(
@@ -368,9 +370,37 @@ router.get(
       grade: withRubricScores(gradeFromRow(r), scores),
     }));
     if (filter === 'ungraded') items = items.filter((i) => i.latestSubmission && !i.grade);
+    if (filter === 'draft') items = items.filter((i) => i.grade && !i.grade.returnedAt);
     if (filter === 'late') items = items.filter((i) => i.status === 'late');
 
     res.status(200).json({ items });
+  },
+);
+
+const returnGradesSchema = z.object({
+  submissionIds: z.array(
+    z.number({ message: 'Teslim kimliği sayı olmalı' }).int('Teslim kimliği tam sayı olmalı').positive('Teslim kimliği pozitif olmalı'),
+    { message: 'submissionIds dizi olmalı' },
+  ).max(1000, 'En fazla 1000 teslim seçilebilir').optional(),
+}).optional();
+
+// Notları toplu geri ver: ödevdeki tüm taslak notlar (ya da yalnızca submissionIds) öğrencilere
+// açılır ve her öğrenciye grade_posted bildirimi gider. Taslak olmayan/başka ödevin teslimleri atlanır.
+router.post(
+  '/:id/return-grades',
+  authenticate,
+  requireCourseInstructor('assignment'),
+  validate({ params: idParamSchema, body: returnGradesSchema }),
+  async (req, res) => {
+    const submissionIds = req.body?.submissionIds ?? null;
+    const returned = await returnGrades(pool, {
+      assignmentId: req.assignment.id, submissionIds, userId: req.user.id,
+    });
+    await notifyGradePosted(returned);
+    res.status(200).json({
+      returnedCount: returned.length,
+      submissionIds: returned.map((r) => r.submissionId),
+    });
   },
 );
 
@@ -386,7 +416,8 @@ router.get(
               ${GRADE_COLUMNS}
          FROM submissions s
          LEFT JOIN submission_files f ON f.submission_id = s.id
-         LEFT JOIN grades g ON g.submission_id = s.id
+         -- Taslak (geri verilmemiş) not öğrenciye hiç gösterilmez; varlığı da sızdırılmaz
+         LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
          LEFT JOIN users gu ON gu.id = g.graded_by
         WHERE s.assignment_id = $1 AND s.student_id = $2
         ORDER BY s.version DESC`,
