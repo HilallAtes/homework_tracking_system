@@ -148,6 +148,24 @@ describe('POST /api/assignments/:id/duplicate', () => {
     expect(one.status).toBe(404);
   });
 
+  test('rubrik ölçütlerini de kopyalar', async () => {
+    const criteria = [
+      { title: 'İçerik', description: 'Kapsam', maxPoints: 30, levels: [{ label: 'İyi', points: 30 }, { label: 'Zayıf', points: 10 }] },
+      { title: 'Biçim', maxPoints: 20 },
+    ];
+    const put = await request(app).put(`/api/assignments/${source.id}/rubric`).set(as(hoca)).send({ criteria });
+    expect(put.status).toBe(200);
+
+    const res = await duplicate(source.id, hoca);
+    expect(res.status).toBe(201);
+    const { rows } = await pool.query(
+      'SELECT title, description, max_points, levels FROM rubric_criteria WHERE assignment_id = $1 ORDER BY position',
+      [res.body.assignment.id],
+    );
+    expect(rows.map((r) => [r.title, Number(r.max_points)])).toEqual([['İçerik', 30], ['Biçim', 20]]);
+    expect(rows[0].levels).toEqual([{ label: 'İyi', points: 30 }, { label: 'Zayıf', points: 10 }]);
+  });
+
   test('yönerge dosyalarını diskte ayrı dosya olarak kopyalar', async () => {
     const up = await request(app).post(`/api/assignments/${source.id}/files`).set(as(hoca))
       .attach('file', PDF, 'yonerge.pdf');

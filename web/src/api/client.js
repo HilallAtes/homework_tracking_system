@@ -125,6 +125,8 @@ export const services = {
   },
   setExtension: (assignmentId, studentId, newDueAt) =>
     data(api.post(`/assignments/${assignmentId}/extensions`, { studentId, newDueAt })),
+  getRubric: (assignmentId) => data(api.get(`/assignments/${assignmentId}/rubric`)),
+  saveRubric: (assignmentId, criteria) => data(api.put(`/assignments/${assignmentId}/rubric`, { criteria })),
 
   // Teslimler
   submitAssignment: (id, file, { onProgress, signal } = {}) => {
@@ -146,7 +148,9 @@ export const services = {
   getMySubmissions: (id) => data(api.get(`/assignments/${id}/my-submissions`)),
 
   // Notlar ve geri bildirim
-  gradeSubmission: (submissionId, points) => data(api.put(`/submissions/${submissionId}/grade`, { points })),
+  // rubricScores verilirse puan sunucuda ölçüt puanlarının toplamı olarak hesaplanır
+  gradeSubmission: (submissionId, points, rubricScores) =>
+    data(api.put(`/submissions/${submissionId}/grade`, rubricScores ? { points, rubricScores } : { points })),
   getFeedback: (gradeId) => data(api.get(`/grades/${gradeId}/feedback`)),
   addFeedback: (gradeId, body) => data(api.post(`/grades/${gradeId}/feedback`, { body })),
 
@@ -162,6 +166,15 @@ export const services = {
   // Dosyalar
   downloadAssignmentFile: (fileId, name) => downloadFile(`/files/assignments/${fileId}`, name),
   downloadSubmissionFile: (fileId, name) => downloadFile(`/files/submissions/${fileId}`, name),
+
+  // Duyurular
+  getCourseAnnouncements: (courseId) => data(api.get(`/courses/${courseId}/announcements`)),
+  createAnnouncement: (courseId, payload) => data(api.post(`/courses/${courseId}/announcements`, payload)),
+  updateAnnouncement: (id, payload) => data(api.patch(`/announcements/${id}`, payload)),
+  deleteAnnouncement: (id) => api.delete(`/announcements/${id}`),
+  getAnnouncementComments: (id) => data(api.get(`/announcements/${id}/comments`)),
+  addAnnouncementComment: (id, body) => data(api.post(`/announcements/${id}/comments`, { body })),
+  deleteAnnouncementComment: (id, commentId) => api.delete(`/announcements/${id}/comments/${commentId}`),
 
   // Bildirimler
   getNotifications: (params) => data(api.get('/notifications', { params })),

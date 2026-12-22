@@ -8,6 +8,7 @@ const { authenticate, requireCourseInstructor, requireEnrollment, validate } = r
 const { formatGrade } = require('../services/grades');
 const { formatFile, getFileStore } = require('../files');
 const { publishAssignment } = require('../services/publish');
+const { cents, loadRubricScores, withRubricScores } = require('../services/rubrics');
 const {
   formatAssignment,
   formatStudentAssignment,
@@ -101,6 +102,20 @@ router.patch(
     });
     if (issues.length > 0) throw validationError(issues);
 
+    // Rubrik varsa azami puan, ölçüt puanlarının toplamından farklı olamaz
+    if (changes.maxPoints !== undefined && changes.maxPoints !== current.max_points) {
+      const { rows: [r] } = await pool.query(
+        'SELECT COUNT(*)::int AS n, COALESCE(SUM(max_points), 0) AS total FROM rubric_criteria WHERE assignment_id = $1',
+        [current.id],
+      );
+      if (r.n > 0 && cents(r.total) !== cents(changes.maxPoints)) {
+        throw validationError([{
+          path: 'maxPoints',
+          message: `Ödevin rubriği var; azami puan ölçüt puanlarının toplamına (${Number(r.total)}) eşit olmalı`,
+        }]);
+      }
+    }
+
     const keys = Object.keys(changes).filter((k) => COLUMNS[k]);
     if (keys.length === 0) return res.status(200).json({ assignment: formatAssignment(current) });
 
@@ -149,7 +164,7 @@ router.post(
 );
 
 // Ödevi kopyala: ayarlar ve yönerge dosyaları yeni bir taslak ödeve kopyalanır.
-// Teslimler, notlar, ek süreler ve zamanlanmış yayın kopyalanmaz.
+// Rubrik de kopyalanır. Teslimler, notlar, ek süreler ve zamanlanmış yayın kopyalanmaz.
 router.post(
   '/:id/duplicate',
   authenticate,
@@ -215,6 +230,13 @@ router.post(
         );
         files.push(file);
       }
+      // Rubrik de kopyalanır (ölçütler ve düzeyler; puanlar kopyalanmaz)
+      await client.query(
+        `INSERT INTO rubric_criteria (assignment_id, position, title, description, max_points, levels)
+         SELECT $2, position, title, description, max_points, levels
+           FROM rubric_criteria WHERE assignment_id = $1`,
+        [source.id, row.id],
+      );
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -337,12 +359,13 @@ router.get(
       [req.assignment.id, req.assignment.course_id],
     );
 
+    const scores = await loadRubricScores(rows.map((r) => r.grade_id));
     let items = rows.map((r) => ({
       student: { id: r.student_id, fullName: r.full_name, email: r.email },
       status: r.submission_id == null ? 'missing' : r.is_late ? 'late' : 'submitted',
       extension: r.new_due_at ? { newDueAt: iso(r.new_due_at) } : null,
       latestSubmission: r.submission_id == null ? null : submissionFromRow(r),
-      grade: gradeFromRow(r),
+      grade: withRubricScores(gradeFromRow(r), scores),
     }));
     if (filter === 'ungraded') items = items.filter((i) => i.latestSubmission && !i.grade);
     if (filter === 'late') items = items.filter((i) => i.status === 'late');
@@ -369,8 +392,9 @@ router.get(
         ORDER BY s.version DESC`,
       [req.assignment.id, req.user.id],
     );
+    const scores = await loadRubricScores(rows.map((r) => r.grade_id));
     res.status(200).json({
-      items: rows.map((r) => ({ ...submissionFromRow(r), grade: gradeFromRow(r) })),
+      items: rows.map((r) => ({ ...submissionFromRow(r), grade: withRubricScores(gradeFromRow(r), scores) })),
     });
   },
 );

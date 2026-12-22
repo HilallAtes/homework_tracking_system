@@ -121,6 +121,7 @@ flowchart LR
 | `assignment_published` | ödev yayınlanınca (elle ya da zamanlanmış yayın işiyle) | dersin tüm öğrencileri | ödev |
 | `grade_posted` | not girilince / güncellenince | ilgili öğrenci | teslim |
 | `deadline_reminder` | cron, teslime ≤ 24 saat kala | kayıtlı, aktif, teslim etmemiş öğrenciler | ödev |
+| `announcement` | eğitmen derse duyuru paylaşınca | dersin tüm öğrencileri | ders |
 
 - `notify()` asla hata fırlatmaz. Bildirim yazılamazsa ana işlem geri alınmaz, hata loglanır.
 - `deadline_reminder` bir öğrenciye bir ödev için yalnızca bir kez gider (`notifications_deadline_reminder_once` indeksi).
