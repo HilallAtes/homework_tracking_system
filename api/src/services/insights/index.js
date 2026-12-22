@@ -30,8 +30,10 @@ async function cached(key, ttl, loader) {
 async function getArticles(course) {
   const topic = resolveTopic(course);
   const fromYear = new Date().getUTCFullYear() - 5;
-  const r = await cached(`articles:${topic.query}`, ARTICLES_TTL_MS, () =>
-    sources.fetchCrossref(topic.query, { rows: 8, fromYear }));
+  const r = await cached(`articles:${topic.articleQuery}`, ARTICLES_TTL_MS, () =>
+    sources.fetchCrossref(topic.query, {
+      rows: 8, fromYear, searchQuery: topic.articleQuery, keywords: topic.keywords,
+    }));
   return {
     topic: topic.query,
     items: r.value,

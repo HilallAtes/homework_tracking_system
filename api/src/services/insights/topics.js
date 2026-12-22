@@ -22,8 +22,10 @@ const TOPICS = [
   { match: ['dogal dil', 'natural language'], query: 'natural language processing', arxivCategory: 'cs.CL' },
   { match: ['goruntu isleme', 'bilgisayarli goru', 'computer vision', 'image processing'], query: 'computer vision', arxivCategory: 'cs.CV' },
   { match: ['veri bilimi', 'veri madenciligi', 'data science', 'data mining', 'buyuk veri', 'big data'], query: 'data mining', arxivCategory: 'cs.DB' },
-  { match: ['veritabani', 'veri tabani', 'database'], query: 'database systems', arxivCategory: 'cs.DB' },
-  { match: ['yazilim muhendisligi', 'software engineering', 'yazilim test', 'software testing'], query: 'software engineering', arxivCategory: 'cs.SE' },
+  { match: ['veritabani', 'veri tabani', 'database'], query: 'database systems', arxivCategory: 'cs.DB',
+    articleQuery: 'relational database query processing', keywords: ['database', 'sql', 'query', 'queries', 'transaction', 'relational', 'nosql', 'index'] },
+  { match: ['yazilim muhendisligi', 'software engineering', 'yazilim test', 'software testing'], query: 'software engineering', arxivCategory: 'cs.SE',
+    keywords: ['software', 'requirement', 'testing', 'code review', 'agile', 'devops', 'refactoring'] },
   { match: ['bilgisayar aglari', 'ag teknolojileri', 'computer network', 'networking'], query: 'computer networks', arxivCategory: 'cs.NI' },
   { match: ['isletim sistem', 'operating system'], query: 'operating systems', arxivCategory: 'cs.OS' },
   { match: ['dagitik sistem', 'bulut bilisim', 'distributed system', 'cloud computing'], query: 'distributed cloud computing', arxivCategory: 'cs.DC' },
@@ -48,9 +50,17 @@ function resolveTopic(course) {
   const haystack = ` ${normalize(course.name)} `;
   const topic = TOPICS.find((t) => t.match.some((m) => haystack.includes(m)));
   if (topic) {
-    return { query: topic.query, arxivCategory: topic.arxivCategory, security: Boolean(topic.security), matched: true };
+    return {
+      query: topic.query,
+      articleQuery: topic.articleQuery || topic.query,
+      keywords: topic.keywords || [],
+      arxivCategory: topic.arxivCategory,
+      security: Boolean(topic.security),
+      matched: true,
+    };
   }
-  return { query: normalize(course.name) || 'computer science', arxivCategory: null, security: false, matched: false };
+  const query = normalize(course.name) || 'computer science';
+  return { query, articleQuery: query, keywords: [], arxivCategory: null, security: false, matched: false };
 }
 
 module.exports = { resolveTopic, normalize, TOPICS };

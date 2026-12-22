@@ -36,14 +36,17 @@ async function loadVisibleCourse(req) {
 
 router.get('/:id/articles', authenticate, validate({ params: idParamSchema }), async (req, res) => {
   const course = await loadVisibleCourse(req);
-  res.set('Cache-Control', 'private, max-age=300');
-  res.status(200).json(await insights.getArticles(course));
+  const body = await insights.getArticles(course);
+  // Kaynak o an yanıt vermediyse tarayıcı boş sonucu 5 dk saklamasın; yenileyince tekrar denensin
+  res.set('Cache-Control', body.unavailable ? 'no-store' : 'private, max-age=300');
+  res.status(200).json(body);
 });
 
 router.get('/:id/developments', authenticate, validate({ params: idParamSchema }), async (req, res) => {
   const course = await loadVisibleCourse(req);
-  res.set('Cache-Control', 'private, max-age=300');
-  res.status(200).json(await insights.getDevelopments(course));
+  const body = await insights.getDevelopments(course);
+  res.set('Cache-Control', body.unavailable ? 'no-store' : 'private, max-age=300');
+  res.status(200).json(body);
 });
 
 module.exports = router;
