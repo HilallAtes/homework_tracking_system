@@ -127,6 +127,27 @@ describe('ayrıştırıcılar', () => {
     ]);
   });
 
+  test('Crossref sıralama: konu anahtar kelimeleri dergi adı eşleşmelerini eler, tekrarları siler', () => {
+    const mk = (title, citations) => ({ title, citations });
+    const items = [
+      mk("The Philosopher's Corner", 9),
+      mk("The Philosopher's Corner", 9),
+      mk('Information systems research agenda', 40),
+      mk('Offset-value coding in database query execution', 0),
+      mk('Bag query containment', 10),
+      mk('Relational diagrams for SQL', 7),
+    ];
+    const ranked = rankCrossref(items, 'database systems', 8, ['database', 'sql', 'query']);
+    expect(ranked.map((a) => a.citations)).toEqual([10, 7, 0]);
+  });
+
+  test('konu çözümü: makale araması ve anahtar kelimeler döner', () => {
+    const t = resolveTopic({ name: 'Veritabanı Yönetim Sistemleri' });
+    expect(t.articleQuery).toBe('relational database query processing');
+    expect(t.keywords).toContain('sql');
+    expect(resolveTopic({ name: 'Kuantum Hesaplama' })).toMatchObject({ articleQuery: 'kuantum hesaplama', keywords: [] });
+  });
+
   test('arXiv: Atom girdilerini okur, https bağlantısı verir', () => {
     const items = parseArxiv(ARXIV);
     expect(items).toHaveLength(2);
