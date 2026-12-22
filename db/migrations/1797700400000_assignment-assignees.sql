@@ -49,7 +49,7 @@ FROM (
   LEFT JOIN LATERAL (
     SELECT g.id AS grade_id, g.points, g.late_penalty_applied
       FROM submissions s
-      LEFT JOIN grades g ON g.submission_id = s.id
+      LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
      WHERE s.assignment_id = a.id AND s.student_id = e.student_id
      ORDER BY s.version DESC
      LIMIT 1
@@ -80,7 +80,7 @@ FROM (
   LEFT JOIN LATERAL (
     SELECT g.id AS grade_id, g.points, g.late_penalty_applied
       FROM submissions s
-      LEFT JOIN grades g ON g.submission_id = s.id
+      LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
      WHERE s.assignment_id = a.id AND s.student_id = e.student_id
      ORDER BY s.version DESC
      LIMIT 1
