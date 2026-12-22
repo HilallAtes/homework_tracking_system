@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Loader2, Save } from 'lucide-react';
+import { Loader2, Save, Send } from 'lucide-react';
 import { getErrorDetails, getErrorMessage } from '../api/client';
 import RubricGrid, { initialRubricValue, rubricTotal, toRubricScores, validateRubricValue } from './RubricGrid';
 
 /* Not giriş formu (#20). 0 ≤ puan ≤ maxPoints, en fazla 2 ondalık (docs/api.md PUT /submissions/:id/grade).
  * Ödevin rubriği varsa (rubric = ölçüt dizisi) tek puan yerine ölçüt tablosu gösterilir ve toplam kendiliğinden hesaplanır.
- * onSave(points, rubricScores?) → Promise<{ grade, previousPoints }> */
+ * Kaydedilen not taslaktır; "Kaydet ve geri ver" notu aynı adımda öğrenciye açar.
+ * returned: not zaten geri verildiyse tek "Kaydet" düğmesi gösterilir (not geri verilmiş kalır).
+ * onSave(points, rubricScores?, { returnNow: true }?) → Promise<{ grade, previousPoints }> */
 export function validatePoints(value, maxPoints) {
   if (value === '' || value == null) return 'Puan girin.';
   const n = Number(value);
@@ -19,9 +21,42 @@ export default function GradeForm(props) {
   return props.rubric?.length > 0 ? <RubricGradeForm {...props} /> : <PointsGradeForm {...props} />;
 }
 
-const savedInfo = (res) => (res?.previousPoints != null ? `Güncellendi (önceki: ${res.previousPoints})` : 'Kaydedildi');
+const savedInfo = (res) => {
+  const base = res?.previousPoints != null ? `Güncellendi (önceki: ${res.previousPoints})` : 'Kaydedildi';
+  if (!res?.grade) return base;
+  return res.grade.returnedAt ? `${base} • geri verildi` : `${base} • taslak`;
+};
 
-function RubricGradeForm({ rubric, initialRubricScores, onSave, disabled = false }) {
+// Gönderen düğmeye göre returnNow seçeneği (form submit olayı submitter'ı taşır)
+const wantsReturn = (e) => e.nativeEvent?.submitter?.dataset?.action === 'return';
+
+function SaveButtons({ returned, saving, disabled, label }) {
+  const icon = (I) => (saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <I className="h-4 w-4" />);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        className={`btn ${returned ? 'btn-primary' : 'btn-secondary'} !px-3 !py-2`}
+        disabled={disabled || saving}
+        data-action="save"
+        data-testid="grade-save"
+      >
+        {icon(Save)} {label}
+      </button>
+      {!returned && (
+        <button
+          className="btn btn-primary !px-3 !py-2"
+          disabled={disabled || saving}
+          data-action="return"
+          data-testid="grade-save-return"
+        >
+          {icon(Send)} Kaydet ve geri ver
+        </button>
+      )}
+    </div>
+  );
+}
+
+function RubricGradeForm({ rubric, initialRubricScores, onSave, disabled = false, returned = false }) {
   const [value, setValue] = useState(() => initialRubricValue(rubric, initialRubricScores));
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
@@ -30,6 +65,7 @@ function RubricGradeForm({ rubric, initialRubricScores, onSave, disabled = false
 
   const submit = async (e) => {
     e.preventDefault();
+    const returnNow = wantsReturn(e);
     setInfo('');
     setError('');
     const errs = validateRubricValue(rubric, value);
@@ -37,7 +73,8 @@ function RubricGradeForm({ rubric, initialRubricScores, onSave, disabled = false
     if (Object.keys(errs).length > 0) return;
     setSaving(true);
     try {
-      const res = await onSave(rubricTotal(rubric, value), toRubricScores(rubric, value));
+      const args = [rubricTotal(rubric, value), toRubricScores(rubric, value)];
+      const res = await (returnNow ? onSave(...args, { returnNow: true }) : onSave(...args));
       setInfo(savedInfo(res));
     } catch (ex) {
       const detail = getErrorDetails(ex)[0];
@@ -61,15 +98,13 @@ function RubricGradeForm({ rubric, initialRubricScores, onSave, disabled = false
             {info}
           </p>
         )}
-        <button className="btn btn-primary !px-3 !py-2" disabled={disabled || saving} data-testid="grade-save">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Rubrikle kaydet
-        </button>
+        <SaveButtons returned={returned} saving={saving} disabled={disabled} label="Rubrikle kaydet" />
       </div>
     </form>
   );
 }
 
-function PointsGradeForm({ initialPoints, maxPoints, onSave, disabled = false }) {
+function PointsGradeForm({ initialPoints, maxPoints, onSave, disabled = false, returned = false }) {
   const [value, setValue] = useState(initialPoints ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -77,13 +112,14 @@ function PointsGradeForm({ initialPoints, maxPoints, onSave, disabled = false })
 
   const submit = async (e) => {
     e.preventDefault();
+    const returnNow = wantsReturn(e);
     setInfo('');
     const err = validatePoints(value, maxPoints);
     if (err) return setError(err);
     setError('');
     setSaving(true);
     try {
-      const res = await onSave(Number(value));
+      const res = await (returnNow ? onSave(Number(value), undefined, { returnNow: true }) : onSave(Number(value)));
       setInfo(savedInfo(res));
     } catch (ex) {
       const detail = getErrorDetails(ex).find((d) => d.path === 'points');
@@ -122,14 +158,7 @@ function PointsGradeForm({ initialPoints, maxPoints, onSave, disabled = false })
           </p>
         )}
       </div>
-      <button
-        className="btn btn-primary !px-3 !py-2"
-        disabled={disabled || saving}
-        aria-label="Notu kaydet"
-        data-testid="grade-save"
-      >
-        {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-      </button>
+      <SaveButtons returned={returned} saving={saving} disabled={disabled} label="Kaydet" />
     </form>
   );
 }
