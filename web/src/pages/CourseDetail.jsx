@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardCheck, Download, Paperclip, Pencil, Plus, Send, Trash2, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  ClipboardCheck,
+  Download,
+  ListChecks,
+  Paperclip,
+  Pencil,
+  Plus,
+  Send,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
 import CourseInsights from '../components/CourseInsights';
+import RubricEditor from '../components/RubricEditor';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
 import { fmtDate } from '../lib/format';
@@ -19,6 +31,7 @@ export default function CourseDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [mode, setMode] = useState(null); // null | 'new' | assignmentId (düzenleme)
+  const [rubricFor, setRubricFor] = useState(null); // rubriği açık ödevin id'si
   const fileInput = useRef(null);
   const [fileTarget, setFileTarget] = useState(null);
 
@@ -214,6 +227,15 @@ export default function CourseDetail() {
                           </button>
                           <button
                             className="btn btn-secondary !px-2 !py-1 text-xs"
+                            onClick={() => setRubricFor(rubricFor === a.id ? null : a.id)}
+                            title="Rubrik"
+                            aria-label="Rubrik"
+                            data-testid="open-rubric"
+                          >
+                            <ListChecks className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            className="btn btn-secondary !px-2 !py-1 text-xs"
                             onClick={() => pickFile(a)}
                             title="Yönerge dosyası ekle"
                             aria-label="Yönerge dosyası ekle"
@@ -239,6 +261,11 @@ export default function CourseDetail() {
                         </>
                       )}
                     </div>
+                    {isInstructor && rubricFor === a.id && (
+                      <div className="w-full">
+                        <RubricEditor assignment={a} onClose={() => setRubricFor(null)} />
+                      </div>
+                    )}
                   </li>
                 ),
               )}
