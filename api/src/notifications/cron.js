@@ -3,6 +3,7 @@ const { pool } = require('../db');
 const { notify } = require('./notify');
 const { sendMail } = require('../mail/mailer');
 const { deadlineReminderEmail } = require('../mail/templates');
+const { publishScheduledAssignments } = require('../services/publish');
 
 const REMINDER_WINDOW_HOURS = 24;
 
@@ -86,5 +87,28 @@ function startCron({ schedule = '0 * * * *' } = {}) {
   return task;
 }
 
-module.exports = { sendDeadlineReminders, startCron, REMINDER_WINDOW_HOURS };
+// Zamanlanmış yayın işi her dakika çalışır (yayın zamanı en geç bir dakika gecikmeyle uygulanır).
+// index.js startCron ile birlikte başlatır; testlerde başlatılmaz.
+function startScheduledPublishCron({ schedule = '* * * * *' } = {}) {
+  const task = cron.schedule(schedule, () => runScheduledPublish(), { name: 'scheduled-publish', noOverlap: true });
+  log(`zamanlanmış yayın işi zamanlandı (${schedule})`);
+  return task;
+}
+
+// Zamanlanmış yayın işinin tek çalıştırması; hata fırlatmaz, yalnızca loglar.
+async function runScheduledPublish(now = new Date()) {
+  try {
+    const { published, expired } = await publishScheduledAssignments(now);
+    if (published.length > 0) log(`${published.length} ödev zamanlanmış yayınla yayınlandı`);
+    if (expired.length > 0) log(`${expired.length} ödevin teslim tarihi geçtiği için zamanlanmış yayını iptal edildi`);
+    return { published, expired };
+  } catch (err) {
+    console.error('[cron] zamanlanmış yayın başarısız:', err);
+    return { published: [], expired: [] };
+  }
+}
+
+module.exports = {
+  sendDeadlineReminders, runScheduledPublish, startCron, startScheduledPublishCron, REMINDER_WINDOW_HOURS,
+};
 

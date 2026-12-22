@@ -98,6 +98,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
   "missingCountsAsZero": true,
   "isPublished": true,
   "publishedAt": "2026-10-25T08:00:00.000Z",
+  "scheduledPublishAt": null,
   "createdAt": "2026-10-24T15:00:00.000Z",
   "updatedAt": "2026-10-25T08:00:00.000Z"
 }
@@ -116,6 +117,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 | `lateWindowHours` | `latePolicy = penalty` ise `> 0`; `closed` ise `0` |
 | `latePenaltyPercent` | `0–100`; geç teslimin puanından düşülecek yüzde. `closed` ise `0` |
 | `missingCountsAsZero` | `true` ise notlanmamış/teslim edilmemiş ödev ortalamada 0 sayılır, `false` ise ortalamaya girmez |
+| `scheduledPublishAt` | Zamanlanmış yayın (isteğe bağlı, varsayılan `null`). Yalnızca taslakta verilebilir; gelecekte ve `dueAt`'ten önce olmalı. `null` zamanlamayı kaldırır. Ödev yayına alınınca (elle ya da işle) `null` olur. **Yalnızca eğitmene döner**; öğrenciye dönen nesnede bu alan yoktur |
 
 **SubmissionFile** (Üye 3'ün `submission_files` tablosundan)
 
@@ -171,6 +173,7 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 | 409 | `ALREADY_ENROLLED` | Öğrenci bu derse zaten kayıtlı |
 | 409 | `ALREADY_PUBLISHED` | Ödev zaten yayında |
 | 409 | `HAS_SUBMISSIONS` | Teslim almış ödev silinemez |
+| 409 | `FILE_MISSING` | Ödev kopyalanırken kaynak yönerge dosyası depoda bulunamadı |
 | 409 | `NOT_LATEST_VERSION` | Not yalnızca öğrencinin son teslim sürümüne girilebilir |
 | 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
 | 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
@@ -407,7 +410,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
 ### `POST /api/courses/:id/assignments` — dersin eğitmeni
 
-İstek: `Assignment` alanlarından `id`, `courseId`, `isPublished`, `publishedAt`, `createdAt`, `updatedAt` hariç hepsi. Ödev taslak olarak oluşur (`isPublished: false`); yönerge dosyası ayrıca `POST /api/assignments/:id/files` ile yüklenir.
+İstek: `Assignment` alanlarından `id`, `courseId`, `isPublished`, `publishedAt`, `createdAt`, `updatedAt` hariç hepsi. Ödev taslak olarak oluşur (`isPublished: false`); yönerge dosyası ayrıca `POST /api/assignments/:id/files` ile yüklenir. `scheduledPublishAt` verilirse ödev o zaman geldiğinde [zamanlanmış yayın işiyle](#zamanlanmış-yayın) kendiliğinden yayınlanır.
 
 ```json
 {
@@ -421,7 +424,8 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
   "latePolicy": "penalty",
   "lateWindowHours": 24,
   "latePenaltyPercent": 10,
-  "missingCountsAsZero": true
+  "missingCountsAsZero": true,
+  "scheduledPublishAt": "2026-10-25T08:00:00.000Z"
 }
 ```
 
@@ -443,9 +447,11 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (öğrenci için taslak ödev de)
 
 İstek: `POST` ile aynı alanlar, hepsi isteğe bağlı; yalnızca gönderilenler değişir. Yayındaki ödevin teslim tarihi değiştirilebilir (arayüz onay ister); ağırlık değişirse ortalamalar kendiliğinden güncellenir. `dueAt` gönderilirse gelecekte olmalıdır. Geç teslim kuralları (`latePolicy`, `lateWindowHours`, `latePenaltyPercent`) mevcut ve gönderilen değerler **birleştirilerek** doğrulanır; örneğin `penalty` → `closed` için aynı istekte `lateWindowHours: 0` ve `latePenaltyPercent: 0` da gönderilmelidir. Gövde boşsa ödev değişmeden `200` ile döner.
 
+`scheduledPublishAt` gönderilirse yeni (ya da aynı istekte gönderilen) `dueAt` ile birlikte denetlenir; `null` zamanlamayı kaldırır. Yalnızca `dueAt` değişiyorsa mevcut yayın zamanı yeni teslim tarihinden önce kalmalıdır (`400`, `path: "dueAt"`). Yayındaki ödeve yayın zamanı verilirse `409 ALREADY_PUBLISHED`.
+
 Yanıt `200`: `{ "assignment": Assignment }`
 
-Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ALREADY_PUBLISHED`
 
 ### `DELETE /api/assignments/:id` — dersin eğitmeni
 
@@ -455,11 +461,40 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`, `409 HAS_SUBMISSIONS`
 
 ### `POST /api/assignments/:id/publish` — dersin eğitmeni
 
-Ödevi yayına alır ve dersin tüm öğrencilerine `notify()` ile bildirim gönderir. Teslim tarihi geçmişse yayınlanamaz.
+Ödevi yayına alır ve dersin tüm öğrencilerine `notify()` ile bildirim gönderir. Teslim tarihi geçmişse yayınlanamaz. Zamanlanmış yayın varsa temizlenir (`scheduledPublishAt: null`).
 
 Yanıt `200`: `{ "assignment": Assignment }`
 
 Hatalar: `400 VALIDATION_ERROR` (teslim tarihi geçmiş), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ALREADY_PUBLISHED`
+
+### Zamanlanmış yayın
+
+API içindeki periyodik iş (`api/src/notifications/cron.js`, **her dakika**, `CRON_ENABLED=false` ile teslim hatırlatmasıyla birlikte kapanır) `scheduledPublishAt` zamanı gelmiş taslakları yayına alır: `isPublished: true`, `publishedAt` o an, `scheduledPublishAt: null`. Öğrencilere elle yayınla **aynı** `assignment_published` bildirimi gider (ortak kod: `api/src/services/publish.js`).
+
+- Güncelleme `UPDATE ... WHERE is_published = FALSE ... RETURNING` ile yapılır: iş iki kez (ya da iki API kopyasında aynı anda) çalışsa, ya da aynı anda elle yayınlansa da ödev bir kez yayınlanır, bildirim bir kez gider. İş yayınladıktan sonra elle yayın `409 ALREADY_PUBLISHED` döner.
+- İş gecikir ve teslim tarihi de geçmiş olursa ödev yayınlanmaz; zamanlaması temizlenir ve taslak kalır.
+- Demo için beklemeden: `cd api && npm run cron:publish` (ya da `npm run cron:publish -- 2026-11-01T21:00:00Z`).
+
+### `POST /api/assignments/:id/duplicate` — kaynak ödevin ve hedef dersin eğitmeni
+
+Ödevi kopyalar: tüm ayarlar (`description`, `weight`, `maxPoints`, `allowedExtensions`, `maxFileSizeBytes`, geç teslim kuralları, `missingCountsAsZero`) ve yönerge dosyaları (diskte ayrı birer kopya olarak) yeni bir **taslak** ödeve aktarılır. Teslimler, notlar, ek süreler ve `scheduledPublishAt` kopyalanmaz. Kaynak yayında olsa da kopya taslaktır.
+
+İstek (tüm alanlar isteğe bağlı; gönderilmeyen alan kaynaktan alınır):
+
+```json
+{ "courseId": 4, "dueAt": "2027-03-10T20:59:00.000Z", "title": "Ödev 1 — Gereksinim Analizi" }
+```
+
+- `courseId`: hedef ders; eğitmen bu dersin de eğitmeni olmalı (`403`), ders yoksa `404`
+- `dueAt`: gelecekte olmalı. Gönderilmezse kaynağın teslim tarihi kullanılır; o tarih geçmişse `400` (`path: "dueAt"`)
+
+Yanıt `201`:
+
+```json
+{ "assignment": Assignment, "files": [{ "id": 9, "originalName": "yonerge.pdf", "sizeBytes": 120334 }] }
+```
+
+Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 FILE_MISSING` (kaynağın yönerge dosyası depoda yok; hiçbir şey oluşturulmaz)
 
 ## Ek süre
 
