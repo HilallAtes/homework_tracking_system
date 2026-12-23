@@ -31,6 +31,7 @@ Ortak hata biçimi:
 - [Raporlar](#raporlar)
 - [Duyurular](#duyurular)
 - [Materyaller ve konular](#materyaller-ve-konular)
+- [Yoklama](#yoklama)
 - [Takvim ve iCalendar aboneliği](#takvim-ve-icalendar-aboneliği)
 - [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
 - [Dosya yükleme hata kodları (#13)](#dosya-yükleme-hata-kodları-13)
@@ -1541,6 +1542,127 @@ Dosya satırı ve diskteki dosya silinir. Yanıt `204`; dosya bu materyalin değ
 ### `GET /api/files/materials/:fileId` — dersin eğitmeni, kayıtlı öğrenci
 
 Dosyayı orijinal adıyla indirir. Öğrenci için materyal yayında olmalı (değilse `404`); indirme materyali "görüldü" sayar. Başka eğitmen ve kayıtsız öğrenci `403`.
+
+## Yoklama
+
+Ders sayfasındaki "Yoklama" bölümü (Moodle Attendance / Teams ders katılımı gibi). Eğitmen ders için **oturum** açar (tarih-saat, isteğe bağlı başlık: "3. Hafta Ders") ve derse kayıtlı her öğrenciyi **Var / Geç / Yok / İzinli** (`present` / `late` / `absent` / `excused`) olarak, isteğe bağlı notla işaretler. İsterse oturum için **kodla yoklama** açar: öğrenciler kısa kodu girerek kendilerini "Var" işaretler. Yoklama notlara ve ortalamaya **etki etmez**. Veritabanı: `attendance_sessions`, `attendance_records` (oturum + öğrenci başına tek kayıt), `attendance_checkin_attempts`.
+
+**Katılım oranı** = (Var + Geç) / (başlamış oturum sayısı − İzinli) × 100, iki ondalık.
+
+- Yalnızca başlamış oturumlar (`startsAt` ≤ şimdi) sayılır; ileri tarihli oturum orana girmez.
+- Başlamış bir oturumda kaydı olmayan (işaretlenmemiş) öğrenci **Yok** sayılır.
+- İzinli oturum paydan çıkarılır; payda 0 ise oran `null`.
+
+**Kodla yoklama:** Kod 6 karakterdir (karışması kolay `0/O`, `1/I` yok), düz metin saklanmaz (SHA-256 özeti) ve yalnızca `open-checkin` yanıtında bir kez döner. Varsayılan geçerlilik 10 dakikadır. Kod büyük/küçük harf duyarsızdır, boşluklar yok sayılır. Öğrenci başına oturum başına **5 yanlış deneme** hakkı vardır; sonrasında doğru kod da `429` alır (eğitmen yeni kod açarsa sayaç sıfırlanır). Doğru kod, kaydı olmayan ya da "Yok" olan öğrenciyi "Var" yapar; eğitmenin verdiği Var/Geç/İzinli değiştirilmez.
+
+**AttendanceSession**
+
+```json
+{
+  "id": 4,
+  "courseId": 7,
+  "startsAt": "2026-12-10T07:00:00.000Z",
+  "title": "3. Hafta Ders",
+  "checkinOpen": true,
+  "checkinExpiresAt": "2026-12-10T07:10:00.000Z",
+  "createdAt": "2026-12-10T06:55:00.000Z",
+  "updatedAt": "2026-12-10T07:00:00.000Z"
+}
+```
+
+`checkinExpiresAt` yalnızca kod açıkken dolu, aksi halde `null`.
+
+| Alan | Kural |
+|---|---|
+| `startsAt` | ISO 8601 tarih-saat (geçmiş ya da gelecek olabilir) |
+| `title` | İsteğe bağlı, en fazla 200 karakter (boşsa arayüz tarihi gösterir) |
+| `status` | `present`, `late`, `absent`, `excused` |
+| `note` | İsteğe bağlı, en fazla 500 karakter |
+
+### `GET /api/courses/:id/attendance/sessions` — dersin eğitmeni
+
+En yeni oturum önce. Sayılar yalnızca derse hâlâ kayıtlı öğrenciler içindir. Yanıt `200`:
+
+```json
+{ "items": [{ "...AttendanceSession": "", "counts": { "present": 20, "late": 2, "absent": 3, "excused": 1, "unmarked": 4 }, "studentCount": 30 }] }
+```
+
+### `POST /api/courses/:id/attendance/sessions` — dersin eğitmeni
+
+İstek: `{ "startsAt": "2026-12-10T07:00:00.000Z", "title"?: "3. Hafta Ders" }`. Yanıt `201`: `{ "session": AttendanceSessionDetail }` (aşağıda)
+
+### `GET /api/attendance/sessions/:id` — dersin eğitmeni
+
+Derse kayıtlı tüm öğrenciler (ada göre), işaretlenmemişte `status: null`. Yanıt `200`:
+
+```json
+{
+  "session": {
+    "...AttendanceSession": "",
+    "records": [
+      { "student": { "id": 5, "fullName": "Ali Kaya", "email": "ali@ogr.edu.tr" }, "status": "late", "note": "10 dk geç", "markedAt": "2026-12-10T07:12:00.000Z", "selfCheckin": false }
+    ]
+  }
+}
+```
+
+`selfCheckin`: öğrenci kendini kodla işaretlediyse `true`. Başka eğitmen, öğrenci ve admin `403`; oturum yoksa `404`.
+
+### `PATCH /api/attendance/sessions/:id` — dersin eğitmeni
+
+İstek: `{ "startsAt"?: "...", "title"?: "...", "closeCheckin"?: true }` (en az bir alan). `closeCheckin: true` açık kodu hemen geçersiz kılar. Yanıt `200`: `{ "session": AttendanceSessionDetail }`
+
+### `DELETE /api/attendance/sessions/:id` — dersin eğitmeni
+
+Oturum ve tüm kayıtları silinir. Yanıt `204`
+
+### `PUT /api/attendance/sessions/:id/records` — dersin eğitmeni
+
+Toplu işaretleme (ekle ya da güncelle; gönderilmeyen öğrencilerin kaydı değişmez). İstek:
+
+```json
+{ "records": [{ "studentId": 5, "status": "present" }, { "studentId": 6, "status": "excused", "note": "Sağlık raporu" }] }
+```
+
+Derse kayıtlı olmayan öğrenci, aynı öğrencinin iki kez gönderilmesi, geçersiz durum ya da boş liste `400 VALIDATION_ERROR`. Yanıt `200`: `{ "session": AttendanceSessionDetail }`
+
+### `POST /api/attendance/sessions/:id/open-checkin` — dersin eğitmeni
+
+İstek: `{ "minutes"?: 10 }` (1–240). Yeni kod üretir (önceki kod geçersiz olur, yanlış deneme sayaçları sıfırlanır). Yanıt `200`:
+
+```json
+{ "code": "K7PQ2M", "expiresAt": "2026-12-10T07:10:00.000Z", "session": AttendanceSession }
+```
+
+### `POST /api/courses/:id/attendance/check-in` — derse kayıtlı öğrenci
+
+İstek: `{ "code": "k7pq2m" }`. Kod dersin şu an açık oturumlarıyla karşılaştırılır. Yanıt `200`: `{ "session": AttendanceSession, "status": "present", "markedAt": "..." }` (eğitmen önceden Geç/İzinli verdiyse o durum döner).
+
+| Durum | Kod |
+|---|---|
+| Açık kodlu oturum yok (hiç açılmadı, süresi doldu ya da kapatıldı) | `409 CHECKIN_CLOSED` |
+| Kod hatalı (`details[0].message`: kalan deneme hakkı) | `400 INVALID_CODE` |
+| 5 yanlış deneme dolmuş | `429 TOO_MANY_ATTEMPTS` |
+| Eğitmen, admin, derse kayıtsız öğrenci | `403 FORBIDDEN` |
+
+### `GET /api/courses/:id/attendance/me` — derse kayıtlı öğrenci
+
+Öğrencinin kendi kayıtları (en yeni oturum önce) ve katılım oranı. Yanıt `200`:
+
+```json
+{
+  "courseId": 7,
+  "summary": { "present": 8, "late": 1, "absent": 2, "excused": 1, "unmarked": 1, "rate": 81.82 },
+  "checkinOpen": false,
+  "items": [{ "session": AttendanceSession, "status": "late", "note": "10 dk geç", "markedAt": "..." }]
+}
+```
+
+`summary.absent` işaretlenmemiş başlamış oturumları da içerir (`unmarked` ayrıca verilir). İleri tarihli oturumlar listede `status: null` ile görünür ama sayılmaz.
+
+### `GET /api/courses/:id/attendance/report.csv` — dersin eğitmeni
+
+Öğrenci × oturum matrisi (not çizelgesiyle aynı biçim: UTF-8 BOM, `;` ayırıcı, `,` ondalık, formül enjeksiyonuna karşı kaçış). Sütunlar: `Ad Soyad;E-posta;<oturum>...;Var;Geç;Yok;İzinli;Katılım oranı (%)`. Oturum başlığı `Başlık (gg.aa.yyyy ss:dd)` (İstanbul saati; başlık boşsa yalnızca tarih), hücreler `Var` / `Geç` / `Yok` / `İzinli`; işaretlenmemiş hücre boş kalır (başlamışsa oranda Yok sayılır). Dosya adı `<DERSKODU>-yoklama.csv`.
 
 ## Ders kaynakları ve güncel gelişmeler
 

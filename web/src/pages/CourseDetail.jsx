@@ -20,6 +20,7 @@ import { services, getErrorMessage, toast } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
 import CourseAnnouncements from '../components/CourseAnnouncements';
+import CourseAttendance from '../components/CourseAttendance';
 import CourseInsights from '../components/CourseInsights';
 import CourseMaterials from '../components/CourseMaterials';
 import DuplicateAssignmentModal from '../components/DuplicateAssignmentModal';
@@ -399,6 +400,11 @@ export default function CourseDetail() {
           onClose={() => setCopySource(null)}
           onSave={duplicate}
         />
+      )}
+
+      {/* Yoklama: eğitmen oturum açar ve işaretler; öğrenci kodla katılır, kendi geçmişini görür */}
+      {role !== 'admin' && (
+        <CourseAttendance courseId={course.id} courseCode={course.code} isInstructor={isInstructor} />
       )}
 
       <CourseInsights courseId={course.id} />

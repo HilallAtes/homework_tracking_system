@@ -259,6 +259,22 @@ export const services = {
   deleteMaterialFile: (id, fileId) => api.delete(`/materials/${id}/files/${fileId}`),
   downloadMaterialFile: (fileId, name) => downloadFile(`/files/materials/${fileId}`, name),
 
+  // Yoklama
+  getAttendanceSessions: (courseId) => data(api.get(`/courses/${courseId}/attendance/sessions`)),
+  createAttendanceSession: (courseId, payload) => data(api.post(`/courses/${courseId}/attendance/sessions`, payload)),
+  getAttendanceSession: (id) => data(api.get(`/attendance/sessions/${id}`)),
+  // payload: { title?, startsAt?, closeCheckin?: true }
+  updateAttendanceSession: (id, payload) => data(api.patch(`/attendance/sessions/${id}`, payload)),
+  deleteAttendanceSession: (id) => api.delete(`/attendance/sessions/${id}`),
+  // records: [{ studentId, status, note? }]
+  saveAttendanceRecords: (id, records) => data(api.put(`/attendance/sessions/${id}/records`, { records })),
+  // Düz kod yalnızca bu yanıtta döner
+  openAttendanceCheckin: (id, minutes = 10) => data(api.post(`/attendance/sessions/${id}/open-checkin`, { minutes })),
+  attendanceCheckIn: (courseId, code) => data(api.post(`/courses/${courseId}/attendance/check-in`, { code })),
+  getMyAttendance: (courseId) => data(api.get(`/courses/${courseId}/attendance/me`)),
+  downloadAttendanceReport: (courseId, code) =>
+    downloadFile(`/courses/${courseId}/attendance/report.csv`, `${code}-yoklama.csv`),
+
   // Takvim (from/to: ISO tarih)
   getCalendar: (from, to) => data(api.get('/calendar', { params: { from, to } })),
   getCalendarFeedToken: () => data(api.get('/calendar/feed-token')),
