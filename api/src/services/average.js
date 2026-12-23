@@ -35,11 +35,12 @@ async function getCourseAverages(db, courseId) {
 }
 
 // Öğrencinin yayındaki ve kendisine atanmış ödevleri (dueAt artan): durum, not ve ortalamaya girip girmediği.
+// Muaf tutulan ödev listede kalır (excused: true) ama ortalamaya girmez.
 // Grup ödevinde grubun son teslimi ve notu kullanılır.
 async function getStudentItems(db, courseId, studentId) {
   const { rows } = await db.query(
     `SELECT a.id, a.title, a.due_at, a.weight, a.max_points, a.missing_counts_as_zero,
-            l.is_late, l.grade_id, l.points, l.late_penalty_applied, (l.submission_id IS NOT NULL) AS has_submission
+            is_excused(a.id, $2) AS excused, l.is_late, l.grade_id, l.points, l.late_penalty_applied, (l.submission_id IS NOT NULL) AS has_submission
        FROM assignments a
        LEFT JOIN LATERAL (
          SELECT s.id AS submission_id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied
@@ -57,6 +58,8 @@ async function getStudentItems(db, courseId, studentId) {
   return rows.map((r) => {
     let status = 'missing';
     if (r.has_submission) status = r.is_late ? 'late' : 'submitted';
+    // Muaf ödev: teslim edilmiş olsa bile ortalamaya girmez
+    else if (r.excused) status = 'excused';
     const grade = r.grade_id === null ? null : {
       id: r.grade_id,
       points: Number(r.points),
@@ -71,7 +74,8 @@ async function getStudentItems(db, courseId, studentId) {
       maxPoints: r.max_points,
       status,
       grade,
-      countsInAverage: grade !== null || r.missing_counts_as_zero,
+      excused: r.excused,
+      countsInAverage: !r.excused && (grade !== null || r.missing_counts_as_zero),
     };
   });
 }

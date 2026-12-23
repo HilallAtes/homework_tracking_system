@@ -57,6 +57,8 @@ function formatStudentAssignment(row) {
     ...assignment,
     effectiveDueAt: iso(row.effective_due_at),
     myStatus,
+    // Eğitmen öğrenciyi bu ödevden muaf tuttu: ortalamaya girmez, eksik sayılmaz
+    excused: row.excused === true,
   };
 }
 
@@ -64,7 +66,8 @@ function formatStudentAssignment(row) {
 const STUDENT_ASSIGNMENT_SELECT = `
   SELECT a.*,
          COALESCE(e.new_due_at, a.due_at) AS effective_due_at,
-         s.is_late AS latest_submission_late
+         s.is_late AS latest_submission_late,
+         is_excused(a.id, $2) AS excused
     FROM assignments a
     -- Ek süre (grup ödevinde grubun ortak ek süresi) ve son sürüm (grup ödevinde grubun teslimi)
     LEFT JOIN LATERAL (SELECT extension_due_at(a.id, $2) AS new_due_at) e ON TRUE

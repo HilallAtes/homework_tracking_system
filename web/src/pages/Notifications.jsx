@@ -13,6 +13,7 @@ const KIND_LABELS = {
   deadline_reminder: 'Teslim hatırlatması',
   announcement: 'Duyuru',
   material_posted: 'Yeni materyal',
+  private_comment: 'Özel yorum',
 };
 
 /* Bildirim merkezi (#21): GET /api/notifications, okundu işaretleme. */
@@ -52,7 +53,8 @@ export default function Notifications() {
   };
 
   // Bildirime tıklanınca relatedId'ye göre yönlendir (docs/api.md): ödev bildirimi → ödev, not → ödev listesi,
-  // duyuru → dersin duyurular bölümü, materyal → dersin materyaller bölümü (relatedId ders id'sidir)
+  // duyuru → dersin duyurular bölümü, materyal → dersin materyaller bölümü (relatedId ders id'sidir),
+  // özel yorum → öğrencide ödev sayfası, eğitmende notlandırma ekranı (relatedId ödev id'sidir)
   const open = async (n) => {
     try {
       await markRead(n);
@@ -63,6 +65,9 @@ export default function Notifications() {
       navigate(`/courses/${n.relatedId}#duyurular`);
     } else if (n.kind === 'material_posted' && n.relatedId) {
       navigate(`/courses/${n.relatedId}#materyaller`);
+    } else if (n.kind === 'private_comment' && n.relatedId) {
+      // Özel yorum: öğrenci ödev sayfasına, eğitmen notlandırma ekranına gider (relatedId ödev id'si)
+      navigate(role === 'student' ? `/assignments/${n.relatedId}` : `/grading/${n.relatedId}`);
     } else if (role === 'student' && (n.kind === 'assignment_published' || n.kind === 'deadline_reminder')) {
       navigate(`/assignments/${n.relatedId}`);
     } else if (role === 'student' && n.kind === 'grade_posted') {

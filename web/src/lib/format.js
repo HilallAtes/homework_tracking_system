@@ -23,4 +23,5 @@ export const STATUS_LABELS = {
   submitted: 'Teslim edildi',
   late: 'Geç teslim',
   missing: 'Teslim yok',
+  excused: 'Muaf',
 };

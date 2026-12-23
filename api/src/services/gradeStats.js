@@ -1,5 +1,5 @@
 // Ödev bazında not istatistikleri: eğitmenin not dağılımı grafiği için.
-// Yalnızca ödevin atandığı öğrenciler sayılır; grup notu grubun her üyesi için sayılır. Her öğrencinin SON teslim sürümünün notu kullanılır; puan = points - late_penalty_applied.
+// Yalnızca ödevin atandığı ve muaf tutulmamış öğrenciler sayılır; grup notu grubun her üyesi için sayılır. Her öğrencinin SON teslim sürümünün notu kullanılır; puan = points - late_penalty_applied.
 const { buildDistribution } = require('./reports');
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -33,7 +33,7 @@ async function getAssignmentGradeStats(db, assignment) {
           WHERE s.assignment_id = $1 AND is_submission_of(s.student_id, s.group_id, e.student_id)
           ORDER BY s.version DESC LIMIT 1
        ) l ON TRUE
-      WHERE e.course_id = $2 AND is_assigned_to($1, e.student_id)`,
+      WHERE e.course_id = $2 AND is_assigned_to($1, e.student_id) AND NOT is_excused($1, e.student_id)`,
     [assignment.id, assignment.course_id],
   );
 

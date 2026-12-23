@@ -21,8 +21,9 @@ const STUDENT_VISIBILITY = `
   AND is_assigned_to(a.id, $2)
 `;
 
-// Öğrenci için takvim durumu: teslim edildi / geç teslim / bekliyor / gecikti
+// Öğrenci için takvim durumu: muaf / teslim edildi / geç teslim / bekliyor / gecikti
 function studentStatus(row, now) {
+  if (row.excused) return 'excused';
   if (row.latest_submission_late === false) return 'submitted';
   if (row.latest_submission_late === true) return 'late';
   return new Date(row.effective_due_at) < now ? 'overdue' : 'pending';
@@ -117,6 +118,7 @@ const STATUS_TEXT = {
   late: 'Geç teslim edildi',
   pending: 'Bekliyor',
   overdue: 'Gecikti',
+  excused: 'Muaf',
 };
 
 // Takvim olayları → VEVENT girdileri. UID ödev (ve olay türü) başına sabittir.

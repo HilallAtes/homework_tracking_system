@@ -146,9 +146,10 @@ export default function StudentReport() {
                         </span>
                       ) : (
                         <span className="text-slate-400" data-testid="report-no-grade">
-                          {i.status !== 'missing' && 'Not henüz geri verilmedi'}
-                          {i.status !== 'missing' && i.countsInAverage && ' (şimdilik 0 sayılır)'}
-                          {i.status === 'missing' && (i.countsInAverage ? '0 sayılır' : '—')}
+                          {i.excused && 'Ortalamaya girmez'}
+                          {!i.excused && i.status !== 'missing' && 'Not henüz geri verilmedi'}
+                          {!i.excused && i.status !== 'missing' && i.countsInAverage && ' (şimdilik 0 sayılır)'}
+                          {!i.excused && i.status === 'missing' && (i.countsInAverage ? '0 sayılır' : '—')}
                         </span>
                       )}
                     </td>

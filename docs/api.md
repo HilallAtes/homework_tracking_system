@@ -20,6 +20,8 @@ Ortak hata biçimi:
 - [Dersler](#dersler)
 - [Ödevler](#ödevler)
 - [Ek süre](#ek-süre)
+- [Muaf tutma](#muaf-tutma)
+- [Özel yorumlar](#özel-yorumlar)
 - [Grup ödevleri](#grup-ödevleri)
 - [Teslimler](#teslimler)
 - [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
@@ -452,6 +454,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
 - `effectiveDueAt`: öğrenciye ek süre tanınmışsa onun bitiş tarihi, yoksa `dueAt`
 - `myStatus`: `submitted` (zamanında), `late` (geç teslim), `missing` (teslim yok)
+- `excused`: eğitmen öğrenciyi bu ödevden muaf tuttuysa `true` (bkz. [Muaf tutma](#muaf-tutma)); öğrenci ödevi görmeye devam eder
 
 Sıralama: `dueAt` artan.
 
@@ -570,6 +573,77 @@ Yanıt `201` (yeni) veya `200` (güncellendi):
 
 Hatalar: `400 VALIDATION_ERROR` (öğrenci derse kayıtlı değil dahil), `403 FORBIDDEN`, `404 NOT_FOUND`
 
+## Muaf tutma
+
+Eğitmen bir öğrenciyi bir ödevden muaf tutabilir (Canvas "Excused"; veritabanında `assignment_excusals`, SQL'de `is_excused(ödev, öğrenci)`). Muaf ödev öğrencinin ortalamasına **hiç girmez** (eksik ya da 0 sayılmaz; teslim edilip notlanmış olsa bile). Ders istatistiklerinde (`assignedCount`, `missingCount`), eksik teslim listesinde, ödev not istatistiklerinde ve teslim hatırlatmalarında öğrenci atlanır; not çizelgesi CSV'sinde hücreye `Muaf` yazılır; takvimde durum `excused` olur. Öğrenci ödevi görmeye ve isterse teslim etmeye devam eder; arayüz "Bu ödevden muaf tutuldunuz" gösterir. Grup ödevinde muafiyet öğrenci başınadır (grubun notu diğer üyeler için sayılmaya devam eder).
+
+### `PUT /api/assignments/:id/excusals/:studentId` — dersin eğitmeni
+
+İstek (gövde isteğe bağlı): `{ "reason": "Sağlık raporu" }` — `reason` en fazla 500 karakter, varsayılan `""` (yalnızca eğitmene gösterilir).
+
+Yanıt `201` (yeni) veya `200` (açıklama güncellendi):
+
+```json
+{ "excusal": { "assignmentId": 12, "studentId": 7, "reason": "Sağlık raporu", "excusedBy": 2, "createdAt": "..." } }
+```
+
+Hatalar: `400 VALIDATION_ERROR` (öğrenci derse kayıtlı değil ya da ödev ona atanmamış), `403 FORBIDDEN`, `404 NOT_FOUND`
+
+### `DELETE /api/assignments/:id/excusals/:studentId` — dersin eğitmeni
+
+Muafiyeti kaldırır → `204`. Öğrenci muaf değilse `404 NOT_FOUND`.
+
+## Özel yorumlar
+
+Google Classroom'daki "Özel yorumlar" gibi: bir öğrenci ile dersin eğitmeni arasında ödev hakkında özel yazışma (veritabanında `assignment_private_comments`). Not geri bildiriminden farkı, teslim ya da not olmadan da kullanılabilmesidir. Konuşma **öğrenci başınadır**; grup ödevinde de her üyenin eğitmenle kendi konuşması vardır. Yalnızca o öğrenci ve dersin eğitmeni görür.
+
+Yeni mesajda karşı tarafa `private_comment` bildirimi gider (`relatedId`: ödev id'si). Öğrenci yazınca eğitmene `"<Ad Soyad> özel yorum yazdı: <ödev>"`, eğitmen yazınca öğrenciye `"Eğitmeninizden özel yorum: <ödev>"`.
+
+**PrivateComment**
+
+```json
+{
+  "id": 5,
+  "assignmentId": 12,
+  "studentId": 7,
+  "author": { "id": 7, "fullName": "Ali Yılmaz", "role": "student" },
+  "body": "Raporda kaynakça zorunlu mu?",
+  "createdAt": "2026-11-01T10:00:00.000Z"
+}
+```
+
+### `GET /api/assignments/:id/private-comments` — kayıtlı öğrenci, dersin eğitmeni
+
+Öğrenci kendi konuşmasını alır; eğitmen `?studentId=` vermelidir. Yanıt: `{ "items": [PrivateComment] }` (eskiden yeniye).
+
+- Öğrenci: taslak ya da kendisine atanmamış ödev `404`, derse kayıtlı değilse `403`
+- Eğitmen: `studentId` yoksa, öğrenci derse kayıtlı değilse ya da ödev ona atanmamışsa `400 VALIDATION_ERROR`
+
+### `POST /api/assignments/:id/private-comments` — kayıtlı öğrenci, dersin eğitmeni
+
+İstek: `{ "body": "..." }` (1–2000 karakter, kırpılır). Eğitmen `?studentId=` ile yazar. Yanıt `201 { "comment": PrivateComment }`.
+
+Hatalar: yukarıdakiler ve eğitmen taslak ödeve yazarsa `409 NOT_PUBLISHED`.
+
+### `GET /api/assignments/:id/private-comments/summary` — dersin eğitmeni
+
+Konuşması olan öğrenciler (ada göre):
+
+```json
+{
+  "items": [
+    {
+      "student": { "id": 7, "fullName": "Ali Yılmaz", "email": "ali.yilmaz@ogr.edu.tr" },
+      "count": 3,
+      "lastMessageAt": "2026-11-01T10:00:00.000Z",
+      "awaitingReply": true
+    }
+  ]
+}
+```
+
+- `awaitingReply`: son mesaj öğrenciden (eğitmen henüz cevap vermemiş)
+
 ## Grup ödevleri
 
 `isGroup: true` olan ödevde eğitmen öğrencileri adlandırılmış gruplara ayırır (veritabanında `assignment_groups`, `assignment_group_members`). Bir öğrenci bir ödevde en fazla bir gruptadır; üyeler derse kayıtlı ve ödevin atandığı öğrenciler olmalıdır.
@@ -674,10 +748,11 @@ Dersteki **her öğrenci** için bir satır döner (teslim etmeyenler dahil); no
 
 - `status`: `submitted`, `late`, `missing`
 - `extension`, `latestSubmission`, `grade`: yoksa `null`
+- `excused`: öğrenci ödevden muaf tutulduysa `true`; `excusal`: `{ reason, createdAt }` ya da `null`
 
 Sorgu parametresi `?filter=ungraded|draft|late|all` (varsayılan `all`). `draft`: notlanmış ama henüz geri verilmemiş (`grade.returnedAt = null`) öğrenciler. Bu liste eğitmen içindir; taslak notlar da döner.
 
-**Grup ödevinde** satırlar grup başınadır: `student: null`, `group: { id, name, members: [{ id, fullName, email }] }`, `latestSubmission.submittedBy: { id, fullName }`, `extension` grubun ortak ek süresidir. Yanıtta ayrıca `ungroupedStudents` (grupsuz, teslim yapamayan öğrenciler) döner.
+**Grup ödevinde** satırlar grup başınadır: `student: null`, `group: { id, name, members: [{ id, fullName, email, excused }] }`, `latestSubmission.submittedBy: { id, fullName }`, `extension` grubun ortak ek süresidir. Yanıtta ayrıca `ungroupedStudents` (grupsuz, teslim yapamayan öğrenciler; `excused` bayrağıyla) döner.
 
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
@@ -1022,6 +1097,7 @@ Ortalama hiçbir tabloda saklanmaz; her istekte `student_course_average` görün
       "maxPoints": 100,
       "status": "late",
       "grade": { "id": 31, "points": 80, "latePenaltyApplied": 8, "finalPoints": 72 },
+      "excused": false,
       "countsInAverage": true
     }
   ]
@@ -1030,7 +1106,8 @@ Ortalama hiçbir tabloda saklanmaz; her istekte `student_course_average` görün
 
 - `items`: yalnızca yayındaki ödevler, `dueAt` artan
 - `grade`: notlanmamışsa ya da not henüz geri verilmemişse (taslak) `null`
-- `countsInAverage`: not geri verilmişse ya da ödevde `missingCountsAsZero` açıksa `true`
+- `status`: `submitted`, `late`, `missing` ya da `excused` (muaf ve teslim yok)
+- `countsInAverage`: muaf değilse ve not geri verilmişse ya da ödevde `missingCountsAsZero` açıksa `true`; muaf ödevde her zaman `false`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
@@ -1046,6 +1123,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
       "title": "Ödev 1 — Gereksinim Analizi",
       "dueAt": "2026-11-02T20:59:00.000Z",
       "assignedCount": 42,
+      "excusedCount": 0,
       "submittedCount": 38,
       "lateCount": 5,
       "missingCount": 4,
@@ -1068,7 +1146,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 }
 ```
 
-- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `assignedCount` ödevin atandığı öğrenci sayısıdır (atama yoksa `studentCount`); `missingCount = assignedCount − submittedCount`, `submissionRate = submittedCount / assignedCount` (2 ondalığa yuvarlanır, `assignedCount` 0 ise `0`)
+- `assignments`: yayındaki ödevler. `submittedCount` geç teslimleri de içerir; `assignedCount` ödevin atandığı ve muaf tutulmamış öğrenci sayısıdır (atama yoksa `studentCount`); `excusedCount` muaf tutulan öğrenci sayısıdır; `missingCount = assignedCount − submittedCount`, `submissionRate = submittedCount / assignedCount` (2 ondalığa yuvarlanır, `assignedCount` 0 ise `0`)
 - `gradeDistribution`: öğrenci ortalamalarının 10'luk aralıklara dağılımı; her zaman 10 aralık döner (`[0,10)`, …, `[90,100]`), boşların `count` değeri `0`'dır. Ortalaması `null` olan öğrenci sayılmaz
 - `missingSubmissions`: yalnızca teslim tarihi (ek süre dahil, sunucu saatine göre) geçmiş ödevler için teslim etmeyenler; teslim etmeyeni olmayan ödev listeye girmez
 - `returnedCount`: `gradedCount` içinden notu öğrenciye geri verilmiş olanların sayısı
@@ -1096,6 +1174,7 @@ Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`
 
 - `points`: puan cinsinden; `percent`: `maxPoints`'e göre yüzde. Not yoksa tüm alanlar `null`. `stdDev` popülasyon standart sapmasıdır
 - `distribution`: yüzdelerin 10'luk aralıklara dağılımı, her zaman 10 aralık (`/stats` ile aynı biçim)
+- Ödevden muaf tutulan öğrenciler hiçbir sayıma girmez (`studentCount` dahil)
 
 Hatalar: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
@@ -1146,7 +1225,7 @@ Yanıt `200`, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: att
 - Excel'de Türkçe karakterler bozulmasın diye dosya UTF-8 BOM ile başlar
 - Ayırıcı `;`, ondalık ayırıcı `,` (Türkçe Excel ayarı)
 - Hücrelerde `;`, `"` ya da satır sonu varsa hücre tırnaklanır (`"` → `""`); metin hücresi `=`, `+`, `-`, `@` ile başlıyorsa başına `'` konur (CSV/formül enjeksiyonuna karşı). Satır sonu `\r\n`'dir.
-- Satır başına bir öğrenci, ada göre sıralı. Sütunlar: `Ad Soyad;E-posta;<her yayındaki ödevin başlığı>;Ortalama`. Ödev hücresinde `finalPoints` (taslak notlar dahil); notlanmamışsa boş. `Ortalama` yalnızca geri verilmiş notlarla hesaplanır
+- Satır başına bir öğrenci, ada göre sıralı. Sütunlar: `Ad Soyad;E-posta;<her yayındaki ödevin başlığı>;Ortalama`. Ödev hücresinde `finalPoints` (taslak notlar dahil); notlanmamışsa boş, öğrenci muafsa `Muaf`. `Ortalama` yalnızca geri verilmiş notlarla hesaplanır
 
 ```text
 Ad Soyad;E-posta;Ödev 1 — Gereksinim Analizi;Ödev 2;Ortalama
@@ -1447,7 +1526,7 @@ Kullanıcının derslerindeki teslim tarihleri. Öğrenci yalnızca kayıtlı ol
 }
 ```
 
-- Öğrenci olaylarında `status`: `submitted` (teslim edildi), `late` (geç teslim edildi), `pending` (bekliyor), `overdue` (teslim yok ve süre geçti). `effectiveDueAt` ve `isExtended` yalnızca öğrencide bulunur.
+- Öğrenci olaylarında `status`: `excused` (ödevden muaf), `submitted` (teslim edildi), `late` (geç teslim edildi), `pending` (bekliyor), `overdue` (teslim yok ve süre geçti). `effectiveDueAt` ve `isExtended` yalnızca öğrencide bulunur.
 - Eğitmen olaylarında `type`: `due` (teslim tarihi) ya da `publish` (zamanlanmış yayın, `id: "publish-<ödev>"`); ek alanlar `scheduledPublishAt`, `submittedCount` (teslim eden öğrenci sayısı), `studentCount` (kayıtlı öğrenci sayısı). `status` yoktur.
 
 Hatalar: `400 VALIDATION_ERROR` (geçersiz tarih, `to <= from`, 400 günden uzun aralık), `401 UNAUTHORIZED`, `403 FORBIDDEN`
@@ -1521,8 +1600,8 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 }
 ```
 
-- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`
-- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider), `material_posted` için ders id'si (arayüz `/courses/:id#materyaller`'e gider). Arayüz bildirime tıklanınca buna göre yönlendirir.
+- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`, `private_comment`
+- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider), `material_posted` için ders id'si (arayüz `/courses/:id#materyaller`'e gider), `private_comment` için ödev id'si (arayüz öğrenciyi `/assignments/:id`'ye, eğitmeni `/grading/:id`'ye götürür). Arayüz bildirime tıklanınca buna göre yönlendirir.
 
 `GET /api/notifications?unread=true&page=1&pageSize=20` — en yeni önce, sayfalı. `unread=true` yalnızca okunmamışları döner. Zil rozetindeki sayı için her yanıtta `unreadCount` gelir:
 
@@ -1615,8 +1694,8 @@ Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önc
 `api/src/notifications/notify.js`
 
 - `userIds`: alıcı kullanıcı id dizisi (boş dizi geçerli, hiçbir şey yapmaz)
-- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`
-- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`, `material_posted`)
+- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`, `private_comment`
+- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`, `private_comment`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`, `material_posted`)
 - Asla hata fırlatmaz; bildirim başarısız olsa da ana işlem geri alınmaz. Üye 2 bu fonksiyonu kendi transaction'ı **commit edildikten sonra** çağırır.
 
 ### Middleware ve yardımcılar — Üye 2 → Üye 3

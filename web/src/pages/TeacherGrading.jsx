@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ChevronDown, ChevronUp, Download, Loader2, Send, TimerReset } from 'lucide-react';
+import {
+  ArrowLeft,
+  BadgeCheck,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Loader2,
+  Lock,
+  Send,
+  TimerReset,
+  Undo2,
+} from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import ExtensionModal from '../components/ExtensionModal';
 import FeedbackThread from '../components/FeedbackThread';
 import GradeForm from '../components/GradeForm';
 import GradeStatsCard from '../components/GradeStatsCard';
+import PrivateComments from '../components/PrivateComments';
 import QuizAttemptReview from '../components/QuizAttemptReview';
 import SimilarityPanel from '../components/SimilarityPanel';
 import Spinner from '../components/Spinner';
@@ -84,6 +96,61 @@ function AssignmentIndex() {
   );
 }
 
+/* Öğrenci başına araçlar: muaf tutma ve özel yorumlar (grup ödevinde her üye için ayrı) */
+function StudentTools({ assignmentId, student, excused, comments, open, onToggle, onExcuse, showName }) {
+  const [busy, setBusy] = useState(false);
+  const toggleExcuse = async () => {
+    setBusy(true);
+    try {
+      await onExcuse(student, !excused);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div data-testid="student-tools">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {showName && <span className="font-medium text-slate-700">{student.fullName}</span>}
+        {excused && (
+          <span className="badge bg-sky-100 text-sky-700" data-testid="excused-badge">
+            Muaf
+          </span>
+        )}
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-slate-600 hover:text-indigo-600 disabled:opacity-50"
+          onClick={toggleExcuse}
+          disabled={busy}
+          data-testid="toggle-excuse"
+        >
+          {excused ? <Undo2 className="h-3.5 w-3.5" /> : <BadgeCheck className="h-3.5 w-3.5" />}
+          {excused ? 'Muafiyeti kaldır' : 'Muaf tut'}
+        </button>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-slate-600 hover:text-indigo-600"
+          onClick={onToggle}
+          data-testid="toggle-private-comments"
+        >
+          <Lock className="h-3.5 w-3.5" />
+          Özel yorumlar{comments?.count ? ` (${comments.count})` : ''}
+          {comments?.awaitingReply && (
+            <span className="badge bg-amber-100 text-amber-700" data-testid="awaiting-reply">
+              Cevap bekliyor
+            </span>
+          )}
+          {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+      {open && (
+        <div className="mt-2">
+          <PrivateComments assignmentId={assignmentId} studentId={student.id} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Satır öğrenci ya da (grup ödevinde) grup olabilir
 const rowKey = (r) => (r.group ? `g${r.group.id}` : `s${r.student.id}`);
 const rowName = (r) => (r.group ? `${r.group.name} grubu` : r.student.fullName);
@@ -104,14 +171,20 @@ function GradingTable({ assignmentId }) {
   // Quiz: teslim kimliği → deneme (GET /assignments/:id/quiz/attempts)
   const [quizAttempts, setQuizAttempts] = useState({});
   const [openQuiz, setOpenQuiz] = useState(null);
+  // Özel yorumlar: öğrenci kimliği → { count, awaitingReply }; açık konuşmanın öğrencisi
+  const [commentSummary, setCommentSummary] = useState({});
+  const [openComments, setOpenComments] = useState(null);
 
   const load = useCallback(async () => {
     try {
-      const [{ assignment: a }, { items: list, ungroupedStudents }, { rubric: r }] = await Promise.all([
+      const [{ assignment: a }, { items: list, ungroupedStudents }, { rubric: r }, summary] = await Promise.all([
         services.getAssignment(assignmentId),
         services.getAssignmentSubmissions(assignmentId, filter),
         services.getRubric(assignmentId),
+        // Özet yüklenemezse sayfa yine açılır
+        services.getPrivateCommentSummary(assignmentId).catch(() => ({ items: [] })),
       ]);
+      setCommentSummary(Object.fromEntries(summary.items.map((s) => [s.student.id, s])));
       if (a.kind === 'quiz') {
         const { items: attempts } = await services.getQuizAttempts(assignmentId);
         setQuizAttempts(Object.fromEntries(attempts.filter((t) => t.submissionId).map((t) => [t.submissionId, t])));
@@ -149,6 +222,35 @@ function GradingTable({ assignmentId }) {
   const submitted = items.filter((r) => r.latestSubmission).length;
   const graded = items.filter((r) => r.grade).length;
   const drafts = items.filter((r) => r.grade && !r.grade.returnedAt);
+
+  // Öğrenciyi ödevden muaf tutar ya da muafiyeti kaldırır (muaf ödev ortalamaya girmez)
+  const setExcused = async (student, excused) => {
+    try {
+      if (excused) await services.excuseStudent(assignment.id, student.id);
+      else await services.unexcuseStudent(assignment.id, student.id);
+      toast(
+        'success',
+        excused ? `${student.fullName} bu ödevden muaf tutuldu.` : `${student.fullName} için muafiyet kaldırıldı.`,
+      );
+      await load();
+    } catch (e) {
+      toast('error', getErrorMessage(e));
+    }
+  };
+
+  const toolsFor = (student, excused, showName = false) => (
+    <StudentTools
+      key={student.id}
+      assignmentId={assignment.id}
+      student={student}
+      excused={excused}
+      comments={commentSummary[student.id]}
+      open={openComments === student.id}
+      onToggle={() => setOpenComments(openComments === student.id ? null : student.id)}
+      onExcuse={setExcused}
+      showName={showName}
+    />
+  );
 
   // Taslak notları öğrencilere açar; ids verilmezse ödevdeki tüm taslaklar (sunucu karar verir)
   const returnGrades = async (ids) => {
@@ -259,6 +361,7 @@ function GradingTable({ assignmentId }) {
                     </span>
                   )}
                 </div>
+                {r.student && <div className="mt-2">{toolsFor(r.student, r.excused)}</div>}
               </div>
               <button
                 className="btn btn-secondary !px-2 !py-1 text-xs"
@@ -374,6 +477,12 @@ function GradingTable({ assignmentId }) {
               </div>
             ) : (
               <p className="border-t border-slate-100 pt-3 text-sm text-slate-500">Teslim yok.</p>
+            )}
+
+            {r.group && r.group.members.length > 0 && (
+              <div className="space-y-2 border-t border-slate-100 pt-3" data-testid="group-member-tools">
+                {r.group.members.map((m) => toolsFor(m, m.excused, true))}
+              </div>
             )}
 
             {r.grade && (

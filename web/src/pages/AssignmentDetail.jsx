@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Download, FileText, TimerReset, Users } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Download, FileText, TimerReset, Users } from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import CountdownTimer from '../components/CountdownTimer';
 import FileUploadProgress from '../components/FileUploadProgress';
 import FeedbackThread from '../components/FeedbackThread';
+import { PrivateCommentsCard } from '../components/PrivateComments';
 import QuizTaker from '../components/QuizTaker';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
@@ -152,7 +153,7 @@ export default function AssignmentDetail() {
           <h1 className="text-xl font-bold sm:text-2xl" data-testid="assignment-title">
             {a.title}
           </h1>
-          <StatusBadge status={a.myStatus} />
+          <StatusBadge status={a.excused && a.myStatus === 'missing' ? 'excused' : a.myStatus} />
         </div>
         <p className="mt-3 whitespace-pre-line break-words text-slate-600">{a.description || 'Açıklama girilmemiş.'}</p>
         <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -189,6 +190,16 @@ export default function AssignmentDetail() {
           </div>
         )}
       </div>
+
+      {a.excused && (
+        <div
+          className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800"
+          data-testid="excused-banner"
+        >
+          <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>Bu ödevden muaf tutuldunuz. Ödev ortalamanıza girmez; yine de inceleyebilirsiniz.</span>
+        </div>
+      )}
 
       {a.isGroup && (
         <div
@@ -315,6 +326,8 @@ export default function AssignmentDetail() {
           )}
         </div>
       )}
+
+      <PrivateCommentsCard assignmentId={a.id} />
     </div>
   );
 }
