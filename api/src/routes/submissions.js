@@ -10,6 +10,7 @@ const {
 const {
   cents, rubricScoresSchema, loadRubricScores, withRubricScores,
 } = require('../services/rubrics');
+const { sameOwner } = require('../services/submissions');
 
 const router = express.Router();
 
@@ -62,10 +63,10 @@ router.put(
   validate({ params: idParamSchema, body: gradeBodySchema }),
   async (req, res) => {
     const { rows: [sub] } = await pool.query(
-      `SELECT s.id, s.assignment_id, s.student_id, s.version, s.is_late,
+      `SELECT s.id, s.assignment_id, s.student_id, s.group_id, s.version, s.is_late,
               a.title, a.max_points, a.late_penalty_percent, c.instructor_id,
-              (SELECT MAX(version) FROM submissions
-                WHERE assignment_id = s.assignment_id AND student_id = s.student_id) AS latest_version
+              (SELECT MAX(s2.version) FROM submissions s2
+                WHERE s2.assignment_id = s.assignment_id AND ${sameOwner('s2', 's')}) AS latest_version
          FROM submissions s
          JOIN assignments a ON a.id = s.assignment_id
          JOIN courses c ON c.id = a.course_id
@@ -140,7 +141,12 @@ router.put(
 
     // Bildirim commit'ten sonra gider; hata fırlatmaz. Taslak notta bildirim yok:
     // öğrenci notu geri verildiğinde haberdar olur (POST /:id/return ya da returnNow).
-    if (saved.is_returned) await notifyGradePosted([{ studentId: sub.student_id, submissionId: sub.id, title: sub.title }]);
+    // Grup tesliminde not grubun her üyesi için geçerlidir; bildirim tüm üyelere gider.
+    if (saved.is_returned) {
+      await notifyGradePosted([{
+        studentId: sub.student_id, groupId: sub.group_id, submissionId: sub.id, title: sub.title,
+      }]);
+    }
 
     res.status(saved.inserted ? 201 : 200).json({
       grade: withRubricScores(formatGrade(row), scores),
@@ -157,8 +163,8 @@ router.post(
   async (req, res) => {
     const { rows: [sub] } = await pool.query(
       `SELECT s.id, s.assignment_id, s.version, c.instructor_id, g.id AS grade_id,
-              (SELECT MAX(version) FROM submissions
-                WHERE assignment_id = s.assignment_id AND student_id = s.student_id) AS latest_version
+              (SELECT MAX(s2.version) FROM submissions s2
+                WHERE s2.assignment_id = s.assignment_id AND ${sameOwner('s2', 's')}) AS latest_version
          FROM submissions s
          JOIN assignments a ON a.id = s.assignment_id
          JOIN courses c ON c.id = a.course_id

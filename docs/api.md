@@ -20,6 +20,7 @@ Ortak hata biçimi:
 - [Dersler](#dersler)
 - [Ödevler](#ödevler)
 - [Ek süre](#ek-süre)
+- [Grup ödevleri](#grup-ödevleri)
 - [Teslimler](#teslimler)
 - [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
@@ -99,6 +100,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
   "lateWindowHours": 24,
   "latePenaltyPercent": 10,
   "missingCountsAsZero": true,
+  "isGroup": false,
   "isPublished": true,
   "publishedAt": "2026-10-25T08:00:00.000Z",
   "scheduledPublishAt": null,
@@ -124,6 +126,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 | `missingCountsAsZero` | `true` ise notlanmamış/teslim edilmemiş ödev ortalamada 0 sayılır, `false` ise ortalamaya girmez |
 | `scheduledPublishAt` | Zamanlanmış yayın (isteğe bağlı, varsayılan `null`). Yalnızca taslakta verilebilir; gelecekte ve `dueAt`'ten önce olmalı. `null` zamanlamayı kaldırır. Ödev yayına alınınca (elle ya da işle) `null` olur. **Yalnızca eğitmene döner**; öğrenciye dönen nesnede bu alan yoktur |
 | `assigneeIds` | Ödevin atandığı öğrenciler (isteğe bağlı, varsayılan `null`). `null` ya da `[]`: dersin tüm öğrencileri. Her kimlik derse kayıtlı bir öğrenci olmalıdır (değilse `400`, `path: "assigneeIds"`); tekrarlar tekilleştirilir, en fazla 1000. Yanıtta artan sıralı liste ya da `null`. **Yalnızca eğitmene döner** |
+| `isGroup` | Grup ödevi (isteğe bağlı, varsayılan `false`). `true` ise teslim ve not gruba aittir; bkz. [Grup ödevleri](#grup-ödevleri). Teslim almış ödevde değiştirilemez (`409 HAS_SUBMISSIONS`); `false` yapılınca gruplar silinir. Kopyalamada ayar kopyalanır, gruplar kopyalanmaz |
 | `assignedTo` | Yalnızca yanıtta, yalnızca eğitmene: `{ "type": "all", "count": null }` ya da `{ "type": "students", "count": 3 }` |
 
 #### Atanan öğrenciler
@@ -202,6 +205,12 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 | 409 | `NOT_GRADED` | Geri verilecek not yok: teslim henüz notlanmadı |
 | 409 | `RUBRIC_IN_USE` | Rubrikle not girilmiş; rubrik artık değiştirilemez |
 | 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
+| 409 | `NO_GROUP` | Grup ödevinde öğrenci henüz bir gruba eklenmemiş; teslim yapamaz |
+| 409 | `NOT_GROUP_ASSIGNMENT` | Grup işlemi bireysel ödevde denendi |
+| 409 | `ALREADY_IN_GROUP` | Öğrenci bu ödevde zaten başka bir grupta |
+| 409 | `GROUP_NAME_TAKEN` | Ödevde aynı adda grup var |
+| 409 | `GROUP_HAS_SUBMISSIONS` | Teslim yapmış grup silinemez / gruplar yeniden dağıtılamaz |
+| 409 | `NO_UNGROUPED_STUDENTS` | Rastgele grup oluşturmak için grupsuz öğrenci yok |
 | 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
 | 400 / 413 / 415 | `FILE_*`, `EMPTY_FILE`, ... | Dosya yükleme hataları — [aşağıdaki tablo](#dosya-yükleme-hata-kodları-13) |
 | 500 | `INTERNAL_ERROR` | Beklenmeyen hata; ayrıntı yanıtta değil sunucu loglarında |
@@ -547,6 +556,59 @@ Yanıt `201` (yeni) veya `200` (güncellendi):
 
 Hatalar: `400 VALIDATION_ERROR` (öğrenci derse kayıtlı değil dahil), `403 FORBIDDEN`, `404 NOT_FOUND`
 
+## Grup ödevleri
+
+`isGroup: true` olan ödevde eğitmen öğrencileri adlandırılmış gruplara ayırır (veritabanında `assignment_groups`, `assignment_group_members`). Bir öğrenci bir ödevde en fazla bir gruptadır; üyeler derse kayıtlı ve ödevin atandığı öğrenciler olmalıdır.
+
+- **Teslim:** grubun herhangi bir üyesi grup adına yükler (`submissions.group_id`, yükleyen `student_id`'de). Sürümler grup başına numaralanır. Grubu olmayan öğrenci yükleyemez (`409 NO_GROUP`, dosya okunmadan). Üyelerin hepsi grubun tüm sürümlerini `my-submissions`'ta görür ve dosyalarını indirebilir; her sürümde `submittedBy: { id, fullName }` döner.
+- **Süre ve ek süre:** grubun bitiş tarihi ortaktır: ödevin `dueAt`'i ya da üyelere verilmiş ek sürelerin **en geç** olanı (SQL: `extension_due_at(assignment_id, student_id)`). Bir üyeye ek süre vermek tüm grubu kapsar; üye gruptan çıkarılırsa ek süresi gruptan da çıkar.
+- **Not:** eğitmen grubun son sürümüne bir kez not girer; not grubun **her üyesi** için geçerlidir (ortalama görünümü, `my-average`, ders istatistikleri, not istatistikleri, not çizelgesi CSV'si). Not geri verildiğinde (`returnNow`, `POST /api/submissions/:id/return`, `return-grades`) tüm üyelere `grade_posted` bildirimi gider; geri bildirime her üye erişir.
+- **Sahiplik:** teslim, grubun **şimdiki** üyelerine aittir (SQL: `is_submission_of(submission.student_id, submission.group_id, student_id)`). Gruptan çıkarılan öğrenci grubun teslimini ve notunu artık görmez; başka gruba taşınırsa yeni grubunun teslimi onundur.
+- **Raporlar / hatırlatma:** teslim eden grubun üyeleri teslim etmiş sayılır (eksik teslim listesi, hatırlatmalar, takvimdeki `submittedCount`).
+- **Benzerlik:** grupların son teslimleri birbiriyle karşılaştırılır; her kayıtta `student` yükleyen üye, `group: { id, name, memberNames }` grubun bilgisidir.
+
+### `GET /api/assignments/:id/groups` — dersin eğitmeni
+
+```json
+{
+  "isGroup": true,
+  "groups": [
+    { "id": 3, "name": "Grup 1", "members": [{ "id": 7, "fullName": "Ali Yılmaz", "email": "ali@ornek.edu.tr" }], "submissionCount": 2 }
+  ],
+  "ungroupedStudents": [{ "id": 9, "fullName": "Can Demir", "email": "can@ornek.edu.tr" }]
+}
+```
+
+`ungroupedStudents`: ödevin atandığı ama hiçbir grupta olmayan öğrenciler.
+
+### `POST /api/assignments/:id/groups` — dersin eğitmeni
+
+İstek: `{ "name": "Kırmızı", "memberIds": [7, 8] }` (`name` 1–100 karakter, ödevde tekil; `memberIds` isteğe bağlı). Yanıt `201`: `{ "group": Group }`.
+
+Hatalar: `400 VALIDATION_ERROR` (kayıtsız/atanmamış öğrenci), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_GROUP_ASSIGNMENT`, `409 ALREADY_IN_GROUP`, `409 GROUP_NAME_TAKEN`
+
+### `PATCH /api/assignments/:id/groups/:groupId` — dersin eğitmeni
+
+İstek: `{ "name"?: "Mavi", "memberIds"?: [7, 9] }`. `memberIds` gönderilirse üye listesi tamamen değişir. Yanıt `200`: `{ "group": Group }`. Hatalar POST ile aynı.
+
+### `DELETE /api/assignments/:id/groups/:groupId` — dersin eğitmeni
+
+Yanıt `204`. Teslim yapmış grup silinemez: `409 GROUP_HAS_SUBMISSIONS`.
+
+### `POST /api/assignments/:id/groups/random` — dersin eğitmeni
+
+"Rastgele N kişilik gruplar oluştur". İstek: `{ "size": 3, "replace": false }` (`size` 2–50). Grupsuz öğrenciler karıştırılıp `⌈n/size⌉` gruba dağıtılır; boyutlar en fazla 1 farklıdır (7 öğrenci, 3 kişilik → 3, 2, 2). Adlar `Grup 1`, `Grup 2`… (mevcut adlarla çakışmayan ilk numaralar). `replace: true` mevcut tüm grupları silip herkesi yeniden dağıtır (teslim yapmış grup varsa `409 GROUP_HAS_SUBMISSIONS`).
+
+Yanıt `201`: `{ "createdCount": 2, "isGroup": true, "groups": [...], "ungroupedStudents": [] }`. Grupsuz öğrenci yoksa `409 NO_UNGROUPED_STUDENTS`.
+
+### `GET /api/assignments/:id/my-group` — derse kayıtlı öğrenci
+
+```json
+{ "isGroup": true, "group": { "id": 3, "name": "Grup 1", "members": [{ "id": 7, "fullName": "Ali Yılmaz" }] } }
+```
+
+Grup ödevi değilse ya da öğrenci grupta değilse `group: null`.
+
 ## Teslimler
 
 ### `POST /api/assignments/:id/submissions` — derse kayıtlı öğrenci (Üye 3)
@@ -568,7 +630,9 @@ Yanıt `201`:
 }
 ```
 
-Hatalar: `403 FORBIDDEN`, `403 DEADLINE_PASSED`, `404 NOT_FOUND`, ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
+Grup ödevinde yanıtta ayrıca `groupId` döner ve sürüm grup başına numaralanır.
+
+Hatalar: `403 FORBIDDEN`, `403 DEADLINE_PASSED`, `404 NOT_FOUND`, `409 NO_GROUP` (grup ödevinde öğrenci grupta değil), ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
 
 ### `GET /api/assignments/:id/submissions` — dersin eğitmeni
 
@@ -599,11 +663,13 @@ Dersteki **her öğrenci** için bir satır döner (teslim etmeyenler dahil); no
 
 Sorgu parametresi `?filter=ungraded|draft|late|all` (varsayılan `all`). `draft`: notlanmış ama henüz geri verilmemiş (`grade.returnedAt = null`) öğrenciler. Bu liste eğitmen içindir; taslak notlar da döner.
 
+**Grup ödevinde** satırlar grup başınadır: `student: null`, `group: { id, name, members: [{ id, fullName, email }] }`, `latestSubmission.submittedBy: { id, fullName }`, `extension` grubun ortak ek süresidir. Yanıtta ayrıca `ungroupedStudents` (grupsuz, teslim yapamayan öğrenciler) döner.
+
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 ### `GET /api/assignments/:id/my-submissions` — derse kayıtlı öğrenci
 
-Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce. Not yalnızca notu **geri verilmiş** sürümde dolu gelir; taslak not `null` döner (taslağın varlığı da belli edilmez). Arayüz son sürümde "Not henüz geri verilmedi" gösterir.
+Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce (grup ödevinde grubun tüm sürümleri; her sürümde `submittedBy: { id, fullName }`). Not yalnızca notu **geri verilmiş** sürümde dolu gelir; taslak not `null` döner (taslağın varlığı da belli edilmez). Arayüz son sürümde "Not henüz geri verilmedi" gösterir.
 
 ```json
 {
@@ -1275,19 +1341,20 @@ Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önc
 
 `api/src/services/deadline.js`
 
-- Teslim kabul edilebiliyorsa `{ allowed: true, isLate: boolean, dueAt: Date }` döner. `dueAt`, ek süre varsa onun bitiş tarihidir.
+- Teslim kabul edilebiliyorsa `{ allowed: true, isLate: boolean, dueAt: Date }` döner. `dueAt`, ek süre varsa onun bitiş tarihidir (grup ödevinde grubun üyelerine verilmiş ek sürelerin en geç olanı).
 - Süre (ve `penalty` politikasında geç teslim penceresi) dolmuşsa `AppError(403, 'DEADLINE_PASSED', 'Teslim süresi doldu')` fırlatır.
 - Ödev yoksa ya da yayında değilse `AppError(404, 'NOT_FOUND', ...)` fırlatır.
 - Yalnızca sunucu saatine bakar; `now` parametresi sadece testlerde saati sabitlemek içindir, uçlardan istemci saati geçirilmez.
 - Yükleme hattı tarafından iki kez çağrılır: istek geldiğinde (dosya okunmadan) ve kayıt yazılmadan hemen önce.
 
-### `createSubmission(tx, { assignmentId, studentId, isLate })` — Üye 2 → Üye 3
+### `createSubmission(tx, { assignmentId, studentId, isLate, groupId = null })` — Üye 2 → Üye 3
 
 `api/src/services/submissions.js`
 
 - `tx` çağıran tarafın açtığı transaction'daki client'tır; fonksiyon `BEGIN` / `COMMIT` / `ROLLBACK` yapmaz. Üye 3 dosya satırını (`submission_files`) aynı transaction'da ekler, hata olursa geri alır ve diskteki dosyayı siler.
 - Yeni sürüm numarasını `MAX(version) + 1` ile alır (aynı öğrencinin eşzamanlı iki yüklemesi kilitle sıraya sokulur) ve `submissions` satırını ekler.
-- Döner: `{ id, version, isLate, submittedAt }`.
+- `groupId` verilirse (grup ödevi) teslim gruba yazılır; sürüm grup başına numaralanır ve kilit grup başınadır.
+- Döner: `{ id, version, isLate, submittedAt, groupId }`.
 
 ### `notify(userIds, kind, title, relatedId)` — Üye 3 → Üye 2
 

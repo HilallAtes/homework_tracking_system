@@ -12,6 +12,7 @@ import {
   Plus,
   Send,
   Trash2,
+  UserRound,
   Users,
 } from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
@@ -20,6 +21,7 @@ import AssignmentForm from '../components/AssignmentForm';
 import CourseAnnouncements from '../components/CourseAnnouncements';
 import CourseInsights from '../components/CourseInsights';
 import DuplicateAssignmentModal from '../components/DuplicateAssignmentModal';
+import GroupManager from '../components/GroupManager';
 import RubricEditor from '../components/RubricEditor';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
@@ -36,6 +38,7 @@ export default function CourseDetail() {
   const [error, setError] = useState('');
   const [mode, setMode] = useState(null); // null | 'new' | assignmentId (düzenleme)
   const [rubricFor, setRubricFor] = useState(null); // rubriği açık ödevin id'si
+  const [groupsFor, setGroupsFor] = useState(null); // grup paneli açık ödevin id'si
   const fileInput = useRef(null);
   const [fileTarget, setFileTarget] = useState(null);
   const [copySource, setCopySource] = useState(null); // "Kopyala" penceresindeki ödev
@@ -232,6 +235,14 @@ export default function CourseDetail() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {role === 'student' && <StatusBadge status={a.myStatus} />}
+                      {a.isGroup && (
+                        <span
+                          className="badge inline-flex items-center gap-1 bg-amber-100 text-amber-700"
+                          data-testid="group-badge"
+                        >
+                          <UserRound className="h-3 w-3" /> Grup ödevi
+                        </span>
+                      )}
                       {isInstructor && (
                         <>
                           <span
@@ -290,6 +301,16 @@ export default function CourseDetail() {
                           >
                             <ListChecks className="h-3.5 w-3.5" />
                           </button>
+                          {a.isGroup && (
+                            <button
+                              className="btn btn-secondary !px-2 !py-1 text-xs"
+                              onClick={() => setGroupsFor(groupsFor === a.id ? null : a.id)}
+                              title="Grupları yönet"
+                              data-testid="open-groups"
+                            >
+                              <Users className="h-3.5 w-3.5" /> Gruplar
+                            </button>
+                          )}
                           <button
                             className="btn btn-secondary !px-2 !py-1 text-xs"
                             onClick={() => pickFile(a)}
@@ -320,6 +341,11 @@ export default function CourseDetail() {
                     {isInstructor && rubricFor === a.id && (
                       <div className="w-full">
                         <RubricEditor assignment={a} onClose={() => setRubricFor(null)} />
+                      </div>
+                    )}
+                    {isInstructor && a.isGroup && groupsFor === a.id && (
+                      <div className="w-full">
+                        <GroupManager assignment={a} onClose={() => setGroupsFor(null)} />
                       </div>
                     )}
                   </li>

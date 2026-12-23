@@ -10,6 +10,7 @@ const { formatFile, getFileStore } = require('../files');
 const { publishAssignment } = require('../services/publish');
 const { notify } = require('../notifications/notify');
 const { cents, loadRubricScores, withRubricScores } = require('../services/rubrics');
+const { loadGroups, ungroupedStudents } = require('../services/groups');
 const {
   formatAssignment,
   formatStudentAssignment,
@@ -43,6 +44,7 @@ const COLUMNS = {
   latePenaltyPercent: 'late_penalty_percent',
   missingCountsAsZero: 'missing_counts_as_zero',
   scheduledPublishAt: 'scheduled_publish_at',
+  isGroup: 'is_group',
 };
 
 router.get('/:id', authenticate, validate({ params: idParamSchema }), async (req, res) => {
@@ -123,6 +125,13 @@ router.patch(
       }
     }
 
+    // Grup ayarı teslim alınmış ödevde değiştirilemez (teslimlerin sahibi değişirdi)
+    const groupChanged = changes.isGroup !== undefined && changes.isGroup !== current.is_group;
+    if (groupChanged) {
+      const { rowCount } = await pool.query('SELECT 1 FROM submissions WHERE assignment_id = $1 LIMIT 1', [current.id]);
+      if (rowCount > 0) throw new AppError(409, 'HAS_SUBMISSIONS', 'Teslim alınmış ödevin grup ayarı değiştirilemez');
+    }
+
     const keys = Object.keys(changes).filter((k) => COLUMNS[k]);
     const assigneesChanged = changes.assigneeIds !== undefined;
     if (keys.length === 0 && !assigneesChanged) {
@@ -144,6 +153,10 @@ router.patch(
           [current.id, ...keys.map((k) => changes[k])],
         ));
         if (!row) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödeve yayın zamanı verilemez');
+      }
+      // Grup ödevi kapatılırsa gruplar da silinir
+      if (groupChanged && !changes.isGroup) {
+        await client.query('DELETE FROM assignment_groups WHERE assignment_id = $1', [current.id]);
       }
       if (assigneesChanged) {
         const before = new Set(await visibleStudentIds(client, current.id, current.course_id));
@@ -200,7 +213,8 @@ router.post(
 );
 
 // Ödevi kopyala: ayarlar ve yönerge dosyaları yeni bir taslak ödeve kopyalanır.
-// Rubrik de kopyalanır; aynı derse kopyalanırsa atanan öğrenciler de. Teslimler, notlar, ek süreler ve zamanlanmış yayın kopyalanmaz.
+// Rubrik ve grup ödevi ayarı da kopyalanır; aynı derse kopyalanırsa atanan öğrenciler de.
+// Teslimler, notlar, ek süreler, gruplar ve zamanlanmış yayın kopyalanmaz.
 router.post(
   '/:id/duplicate',
   authenticate,
@@ -248,10 +262,12 @@ router.post(
       ({ rows: [row] } = await client.query(
         `INSERT INTO assignments (
            course_id, title, description, due_at, weight, max_points, allowed_extensions,
-           max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero
+           max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
+           is_group
          )
          SELECT $2, $3, description, $4, weight, max_points, allowed_extensions,
-                max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero
+                max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
+                is_group
            FROM assignments WHERE id = $1
          RETURNING *`,
         [source.id, courseId, title, dueAt],
@@ -340,7 +356,8 @@ router.post(
   },
 );
 
-// Teslim listeleri (#21): eğitmen için öğrenci başına son sürüm, öğrenci için kendi sürümleri.
+// Teslim listeleri (#21): eğitmen için öğrenci (grup ödevinde grup) başına son sürüm, öğrenci için
+// kendi (grup ödevinde grubunun) sürümleri.
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 
 // Not sütunları grade_* önekiyle gelir; formatGrade'e uygun satıra çevrilir
@@ -366,6 +383,8 @@ function submissionFromRow(r) {
     isLate: r.is_late,
     submittedAt: iso(r.submitted_at),
     file: r.file_id == null ? null : { id: r.file_id, originalName: r.original_name, sizeBytes: r.size_bytes },
+    // Grup tesliminde dosyayı yükleyen üye
+    ...(r.group_id ? { submittedBy: { id: r.submitted_by_id, fullName: r.submitted_by_name } } : {}),
   };
 }
 
@@ -387,6 +406,7 @@ router.get(
   validate({ params: idParamSchema, query: submissionsQuerySchema }),
   async (req, res) => {
     const filter = req.query.filter || 'all';
+    if (req.assignment.is_group) return res.status(200).json(await groupSubmissionList(req.assignment, filter));
     const { rows } = await pool.query(
       `SELECT u.id AS student_id, u.full_name, u.email,
               e.new_due_at,
@@ -410,20 +430,64 @@ router.get(
     );
 
     const scores = await loadRubricScores(rows.map((r) => r.grade_id));
-    let items = rows.map((r) => ({
+    const items = rows.map((r) => ({
       student: { id: r.student_id, fullName: r.full_name, email: r.email },
       status: r.submission_id == null ? 'missing' : r.is_late ? 'late' : 'submitted',
       extension: r.new_due_at ? { newDueAt: iso(r.new_due_at) } : null,
       latestSubmission: r.submission_id == null ? null : submissionFromRow(r),
       grade: withRubricScores(gradeFromRow(r), scores),
     }));
-    if (filter === 'ungraded') items = items.filter((i) => i.latestSubmission && !i.grade);
-    if (filter === 'draft') items = items.filter((i) => i.grade && !i.grade.returnedAt);
-    if (filter === 'late') items = items.filter((i) => i.status === 'late');
-
-    res.status(200).json({ items });
+    res.status(200).json({ items: applyListFilter(items, filter) });
   },
 );
+
+function applyListFilter(items, filter) {
+  if (filter === 'ungraded') return items.filter((i) => i.latestSubmission && !i.grade);
+  if (filter === 'draft') return items.filter((i) => i.grade && !i.grade.returnedAt);
+  if (filter === 'late') return items.filter((i) => i.status === 'late');
+  return items;
+}
+
+// Grup ödevinin teslim listesi: grup başına bir satır (student: null, group: üyeleriyle).
+// Ek süre grubun ortak ek süresidir (üyelere verilenlerin en geç olanı). Grupsuz öğrenciler
+// ayrıca ungroupedStudents'ta döner (teslim yapamazlar).
+async function groupSubmissionList(assignment, filter) {
+  const { rows } = await pool.query(
+    `SELECT gr.id AS row_group_id,
+            (SELECT MAX(x.new_due_at) FROM extensions x
+               JOIN assignment_group_members m ON m.student_id = x.student_id AND m.group_id = gr.id
+              WHERE x.assignment_id = $1) AS new_due_at,
+            s.id AS submission_id, s.version, s.is_late, s.submitted_at, s.group_id,
+            s.student_id AS submitted_by_id, su.full_name AS submitted_by_name,
+            f.id AS file_id, f.original_name, f.size_bytes,
+            ${GRADE_COLUMNS}
+       FROM assignment_groups gr
+       LEFT JOIN LATERAL (
+         SELECT * FROM submissions WHERE group_id = gr.id ORDER BY version DESC LIMIT 1
+       ) s ON TRUE
+       LEFT JOIN users su ON su.id = s.student_id
+       LEFT JOIN submission_files f ON f.submission_id = s.id
+       LEFT JOIN grades g ON g.submission_id = s.id
+       LEFT JOIN users gu ON gu.id = g.graded_by
+      WHERE gr.assignment_id = $1`,
+    [assignment.id],
+  );
+  const groups = await loadGroups(pool, assignment.id);
+  const byId = new Map(rows.map((r) => [r.row_group_id, r]));
+  const scores = await loadRubricScores(rows.map((r) => r.grade_id));
+  const items = groups.map((g) => {
+    const r = byId.get(g.id);
+    return {
+      student: null,
+      group: { id: g.id, name: g.name, members: g.members },
+      status: r.submission_id == null ? 'missing' : r.is_late ? 'late' : 'submitted',
+      extension: r.new_due_at ? { newDueAt: iso(r.new_due_at) } : null,
+      latestSubmission: r.submission_id == null ? null : submissionFromRow(r),
+      grade: withRubricScores(gradeFromRow(r), scores),
+    };
+  });
+  return { items: applyListFilter(items, filter), ungroupedStudents: await ungroupedStudents(pool, assignment) };
+}
 
 const returnGradesSchema = z.object({
   submissionIds: z.array(
@@ -459,15 +523,18 @@ router.get(
   validate({ params: idParamSchema }),
   async (req, res) => {
     const { rows } = await pool.query(
-      `SELECT s.id AS submission_id, s.version, s.is_late, s.submitted_at,
+      `SELECT s.id AS submission_id, s.version, s.is_late, s.submitted_at, s.group_id,
+              s.student_id AS submitted_by_id, su.full_name AS submitted_by_name,
               f.id AS file_id, f.original_name, f.size_bytes,
               ${GRADE_COLUMNS}
          FROM submissions s
+         JOIN users su ON su.id = s.student_id
          LEFT JOIN submission_files f ON f.submission_id = s.id
          -- Taslak (geri verilmemiş) not öğrenciye hiç gösterilmez; varlığı da sızdırılmaz
          LEFT JOIN grades g ON g.submission_id = s.id AND g.returned_at IS NOT NULL
          LEFT JOIN users gu ON gu.id = g.graded_by
-        WHERE s.assignment_id = $1 AND s.student_id = $2
+        -- Grup ödevinde grubun tüm teslimleri (hangi üye yüklemiş olursa olsun)
+        WHERE s.assignment_id = $1 AND is_submission_of(s.student_id, s.group_id, $2)
         ORDER BY s.version DESC`,
       [req.assignment.id, req.user.id],
     );

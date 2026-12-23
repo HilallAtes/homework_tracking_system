@@ -128,6 +128,16 @@ export const services = {
   getRubric: (assignmentId) => data(api.get(`/assignments/${assignmentId}/rubric`)),
   saveRubric: (assignmentId, criteria) => data(api.put(`/assignments/${assignmentId}/rubric`, { criteria })),
 
+  // Grup ödevleri
+  getAssignmentGroups: (assignmentId) => data(api.get(`/assignments/${assignmentId}/groups`)),
+  createAssignmentGroup: (assignmentId, payload) => data(api.post(`/assignments/${assignmentId}/groups`, payload)),
+  updateAssignmentGroup: (assignmentId, groupId, payload) =>
+    data(api.patch(`/assignments/${assignmentId}/groups/${groupId}`, payload)),
+  deleteAssignmentGroup: (assignmentId, groupId) => api.delete(`/assignments/${assignmentId}/groups/${groupId}`),
+  createRandomGroups: (assignmentId, size, replace = false) =>
+    data(api.post(`/assignments/${assignmentId}/groups/random`, { size, replace })),
+  getMyGroup: (assignmentId) => data(api.get(`/assignments/${assignmentId}/my-group`)),
+
   // Teslimler
   submitAssignment: (id, file, { onProgress, signal } = {}) => {
     const form = new FormData();
