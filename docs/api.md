@@ -22,6 +22,7 @@ Ortak hata biçimi:
 - [Ek süre](#ek-süre)
 - [Teslimler](#teslimler)
 - [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
+- [Quiz (test)](#quiz-test)
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
 - [Raporlar](#raporlar)
 - [Duyurular](#duyurular)
@@ -88,6 +89,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 {
   "id": 12,
   "courseId": 3,
+  "kind": "file",
   "title": "Ödev 1 — Gereksinim Analizi",
   "description": "SRS belgesini hazırlayın.",
   "dueAt": "2026-11-02T20:59:00.000Z",
@@ -111,6 +113,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 
 | Alan | Kural |
 |---|---|
+| `kind` | `file` (dosya teslimi, varsayılan) ya da `quiz` ([Quiz](#quiz-test)); yalnızca taslak ve teslimsiz ödevde değişir |
 | `title` | Boş olamaz, en fazla 200 karakter |
 | `description` | İsteğe bağlı, varsayılan `""` |
 | `dueAt` | Oluştururken ve değiştirirken gelecekte olmalı |
@@ -201,6 +204,14 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 | 409 | `NOT_LATEST_VERSION` | Not yalnızca öğrencinin son teslim sürümüne girilebilir / geri verilebilir |
 | 409 | `NOT_GRADED` | Geri verilecek not yok: teslim henüz notlanmadı |
 | 409 | `RUBRIC_IN_USE` | Rubrikle not girilmiş; rubrik artık değiştirilemez |
+| 409 | `QUIZ_ASSIGNMENT` | Quize dosya teslim edilemez (deneme uçları kullanılır) |
+| 409 | `NOT_A_QUIZ` | Quiz uçları dosya ödevinde kullanıldı |
+| 409 | `QUIZ_IN_USE` | Quiz denemeleri başladı; sorular değiştirilemez |
+| 409 | `QUIZ_EMPTY` | Quizde soru yok |
+| 409 | `MAX_ATTEMPTS` | Quiz deneme hakkı doldu |
+| 409 | `ATTEMPT_SUBMITTED` | Quiz denemesi zaten gönderildi |
+| 409 | `ATTEMPT_EXPIRED` | Quiz denemesinin süresi doldu (cevap kaydedilemez) |
+| 409 | `NOT_SUBMITTED` | Gönderilmemiş quiz denemesi puanlanamaz |
 | 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
 | 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
 | 400 / 413 / 415 | `FILE_*`, `EMPTY_FILE`, ... | Dosya yükleme hataları — [aşağıdaki tablo](#dosya-yükleme-hata-kodları-13) |
@@ -688,6 +699,138 @@ Yanıt `200`: `{ "rubric": Rubric }`
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 RUBRIC_IN_USE` (rubrikle not girilmiş)
 
 Veritabanı: `rubric_criteria` (ödev silinince silinir) ve `grade_rubric_scores` (not ya da ölçüt silinince silinir) tabloları, migration `1797700000000_rubrics.sql`.
+
+## Quiz (test)
+
+Teams Forms testleri, Moodle ve Canvas quizleri benzeri. Quiz, `kind: "quiz"` olan bir **ödevdir**: yayın, zamanlanmış yayın, teslim tarihi, geç teslim kuralı, ağırlık, atanan öğrenciler, ek süre ve takvim dosya ödevleriyle aynı çalışır. Öğrenci bir denemeyi gönderdiğinde normal bir teslim (yeni sürüm, dosyasız: `file: null`) açılır ve objektif sorular otomatik puanlanarak bu teslime not yazılır; teslim listeleri, `filter=draft`, geri verme uçları, ortalama ve raporlar değişmeden çalışır. Ortalamaya (dosya ödevlerinde olduğu gibi) **son** deneme girer.
+
+- Dosya teslimi (`POST /api/assignments/:id/submissions`) quizde `409 QUIZ_ASSIGNMENT` döner; quiz uçları dosya ödevinde `409 NOT_A_QUIZ` döner. Yönerge dosyası (`POST /api/assignments/:id/files`) quize de eklenebilir.
+- **Yayın kuralı:** quizde en az bir soru olmalı ve soru puanlarının toplamı ödevin `maxPoints` değerine eşit olmalı; değilse `POST /api/assignments/:id/publish` → `400 VALIDATION_ERROR` (`details[].path = "quiz"`). Zamanlanmış yayın hazır olmayan quizi yayınlamaz; quiz düzeltilince (teslim tarihinden önce) bir sonraki çalıştırmada yayınlanır. Yayındaki quizde `maxPoints` ve soru toplamı uyumlu kalmalıdır (`PATCH` → `400`, `path: "maxPoints"`).
+- `kind` yalnızca taslak ve teslimsiz ödevde değişir (`409 ALREADY_PUBLISHED` / `409 HAS_SUBMISSIONS`). Ödev kopyalanınca sorular ve ayarlar da kopyalanır (denemeler kopyalanmaz).
+
+**Soru türleri** (`type`) ve `correct` biçimi:
+
+| `type` | `options` | `correct` | Öğrenci cevabı | Puanlama |
+|---|---|---|---|---|
+| `single` | 2–10 metin | seçenek sırası (`0`'dan) | sıra (`1`) | eşitse tam puan |
+| `multiple` | 2–10 metin | sıra dizisi (`[0, 2]`) | sıra dizisi | küme tam eşleşirse tam puan (kısmi puan yok) |
+| `true_false` | `[]` | `true` / `false` | `true` / `false` | eşitse tam puan |
+| `short_text` | `[]` | örnek cevap metni ya da `null` | metin (≤ 5000) | eğitmen elle puanlar |
+
+**Ayarlar** (`settings`): `timeLimitMinutes` (1–600 ya da `null` = sınırsız), `maxAttempts` (1–10, varsayılan 1), `shuffleQuestions` (soru sırası her denemede karıştırılır), `showCorrectAnswers` (not geri verilince doğru cevaplar gösterilsin; varsayılan `true`), `autoReturn` ("otomatik geri ver"; varsayılan `true`).
+
+**Not akışı (#84 geri verme kuralları):** gönderimde not `points = otomatik puan` ile yazılır; geç teslimse ceza dosya ödevindeki gibi hesaplanır. Quizde açık uçlu soru yoksa ve `autoReturn` açıksa not hemen geri verilir (`grade_posted` bildirimi gider); aksi halde **taslaktır** ve eğitmen açık uçlu cevapları puanlayıp geri verir (`manual-points` ile `returnNow`, ya da mevcut `POST /api/submissions/:id/return` / `return-grades`). Öğrenci, notu geri verilmeden ne puanı ne de `correct` alanlarını görür; `showCorrectAnswers: false` ise geri verildikten sonra da görmez.
+
+**Süre (sunucuda):** deneme başlarken `expiresAt = min(başlangıç + timeLimitMinutes, ödevin kapanışı)` yazılır; kapanış öğrencinin (ek süreli) teslim tarihi, geç teslim penceresi varsa onun sonudur. `expiresAt` + 30 sn paydan sonra kayıt `409 ATTEMPT_EXPIRED` döner; gönderme isteği gövdedeki cevapları yok sayar ve **kayıtlı** cevaplarla `expiresAt` zamanında teslim eder. Gönderilmeden süresi dolan denemeler, öğrenci ya da eğitmen quiz uçlarını açtığında aynı şekilde kendiliğinden gönderilir.
+
+### `GET /api/assignments/:id/quiz` — dersin eğitmeni, kayıtlı öğrenci
+
+Eğitmene düzenleyici görünümü döner:
+
+```json
+{
+  "quiz": {
+    "assignmentId": 12,
+    "settings": { "timeLimitMinutes": 20, "maxAttempts": 1, "shuffleQuestions": false, "showCorrectAnswers": true, "autoReturn": true },
+    "questions": [
+      { "id": 31, "position": 1, "type": "single", "prompt": "2 + 2 = ?", "options": ["3", "4"], "correct": 1, "points": 40 }
+    ],
+    "totalPoints": 40,
+    "maxPoints": 100,
+    "attemptCount": 0,
+    "locked": false
+  }
+}
+```
+
+`locked: true`: en az bir deneme başladı, sorular artık değiştirilemez (ayarlar değişebilir).
+
+Öğrenciye (yayındaki ve kendisine atanmış quiz) yalnızca özet döner; sorular deneme başlatılınca gelir:
+
+```json
+{ "quiz": { "assignmentId": 12, "settings": { "timeLimitMinutes": 20, "maxAttempts": 1, "showCorrectAnswers": true }, "questionCount": 3, "totalPoints": 100, "attemptsUsed": 0, "openAttemptId": null } }
+```
+
+Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_A_QUIZ`
+
+### `PUT /api/assignments/:id/quiz` — dersin eğitmeni
+
+İstek: `{ "settings"?: {...}, "questions"?: [{ "type", "prompt", "options", "correct", "points" }] }`. `settings` kısmidir (gönderilmeyen ayar korunur). `questions` gönderilirse tüm soru listesi bu sırayla yeniden yazılır (en fazla 100; puan > 0, en fazla 2 ondalık). Hatalı soru `details[].path` ile işaretlenir: `questions.0.correct`, `questions.1.options`.
+
+Yanıt `200`: `{ "quiz": ... }` (GET ile aynı)
+
+Hatalar: `400 VALIDATION_ERROR` (yayındaki quizde toplam ≠ `maxPoints` için `path: "questions"`), `403`, `404`, `409 NOT_A_QUIZ`, `409 QUIZ_IN_USE` (deneme başladıktan sonra soru değişikliği)
+
+### `POST /api/assignments/:id/quiz/attempts` — derse kayıtlı öğrenci
+
+Deneme başlatır (`201`); açık deneme varsa onu döner (`200`, sayfa yenilemede kaldığı yerden devam). Yanıtta sorular gösterim sırasıyla ve **`correct` olmadan** gelir:
+
+```json
+{
+  "attempt": {
+    "id": 77, "attemptNo": 1, "status": "in_progress",
+    "startedAt": "2026-12-22T10:00:00.000Z", "expiresAt": "2026-12-22T10:20:00.000Z",
+    "answers": {},
+    "questions": [{ "id": 31, "position": 1, "type": "single", "prompt": "2 + 2 = ?", "options": ["3", "4"], "points": 40 }]
+  }
+}
+```
+
+Hatalar: `403 DEADLINE_PASSED`, `404 NOT_FOUND` (taslak / atanmamış), `409 MAX_ATTEMPTS`, `409 NOT_A_QUIZ`, `409 QUIZ_EMPTY`
+
+### `PUT /api/assignments/:id/quiz/attempts/:attemptId` — denemenin sahibi öğrenci
+
+Otomatik kayıt. İstek: `{ "answers": { "31": 1, "32": [0, 2], "33": true, "34": "metin" } }` — mevcut cevaplarla birleştirilir; `null` cevabı temizler. Biçimi soruya uymayan cevap ya da quizde olmayan soru `400` (`path: "answers.<soruId>"`).
+
+Yanıt `200`: `{ "attempt": { "id": 77, "answers": {...}, "savedAt": "..." } }`
+
+Hatalar: `400`, `404` (başkasının denemesi), `409 ATTEMPT_SUBMITTED`, `409 ATTEMPT_EXPIRED`
+
+### `POST /api/assignments/:id/quiz/attempts/:attemptId/submit` — denemenin sahibi öğrenci
+
+İstek (isteğe bağlı): `{ "answers": {...} }` — son cevaplar kaydedilip gönderilir. Teslim tarihi ve geç teslim kuralı dosya ödevindeki gibi uygulanır (`isLate`).
+
+Yanıt `201`:
+
+```json
+{
+  "attempt": { "id": 77, "attemptNo": 1, "status": "submitted", "submittedAt": "..." },
+  "submission": { "id": 501, "assignmentId": 12, "version": 1, "isLate": false, "submittedAt": "..." },
+  "gradeReturned": true
+}
+```
+
+Hatalar: `400`, `403 DEADLINE_PASSED`, `404`, `409 ATTEMPT_SUBMITTED`
+
+### `GET /api/assignments/:id/quiz/my-attempts` — derse kayıtlı öğrenci
+
+Öğrencinin denemeleri (yeniden eskiye). `status` ∈ `in_progress`, `submitted`, `expired` (ödev kapanmışken süresi dolan, teslim edilemeyen deneme). `grade` ve `results` yalnızca not geri verildiyse dolu, aksi halde `null`; `results[].correct` yalnızca `showCorrectAnswers` açıksa bulunur.
+
+```json
+{
+  "items": [{
+    "id": 77, "attemptNo": 1, "status": "submitted", "startedAt": "...", "expiresAt": "...", "submittedAt": "...",
+    "submissionId": 501, "isLate": false,
+    "grade": { "...": "Grade" },
+    "results": [{ "id": 31, "position": 1, "type": "single", "prompt": "...", "options": ["3", "4"], "points": 40,
+                  "correct": 1, "answer": 1, "awardedPoints": 40, "needsManual": false }]
+  }]
+}
+```
+
+### `GET /api/assignments/:id/quiz/attempts` — dersin eğitmeni
+
+Tüm denemeler (öğrenci adı, deneme no sırasıyla). Her öğe: yukarıdaki alanlar + `student`, `isLatest` (deneme öğrencinin son teslimi mi; not yalnızca son teslimde değişir), `autoPoints`, `manualPoints` (elle verilen puanların toplamı), `needsReview` (puanlanmamış açık uçlu soru var), `grade` (taslak dahil) ve doğru cevaplı `results`. Açık uçlu sorularda puan verilmediyse `awardedPoints: null`.
+
+### `PUT /api/assignments/:id/quiz/attempts/:attemptId/manual-points` — dersin eğitmeni
+
+İstek: `{ "scores": [{ "questionId": 34, "points": 30 }], "returnNow": false }`. Yalnızca `short_text` sorular puanlanır; puan `0 ≤ puan ≤ soru puanı` (`points: null` puanı kaldırır). Not yeniden hesaplanır: `otomatik puan + elle verilen puanlar`, geç cezası yeniden uygulanır. Taslak not taslak kalır; `returnNow: true` aynı adımda geri verir ve `grade_posted` bildirimi gönderir.
+
+Yanıt `200`: `{ "attempt": ..., "grade": Grade }`
+
+Hatalar: `400 VALIDATION_ERROR` (`path: "scores.0"`), `403`, `404`, `409 NOT_SUBMITTED`, `409 NOT_LATEST_VERSION`
+
+Veritabanı: `assignments.kind`, `quiz_settings`, `quiz_questions`, `quiz_attempts` (ödev silinince silinir), migration `1797700700000_quizzes.sql`.
 
 ## Notlar ve geri bildirim
 

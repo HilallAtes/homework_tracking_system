@@ -4,6 +4,7 @@ const { pool } = require('../db');
 const { AppError } = require('../errors');
 const { notify } = require('../notifications/notify');
 const { assertFuture } = require('./assignments');
+const { assertQuizPublishable, PUBLISHABLE_SQL } = require('./quizzes');
 
 // Yayın güncellemesi: yalnızca taslak satırı değiştirir. İki çalıştırma (iki cron kopyası ya da
 // cron + elle yayın) aynı anda gelirse satır kilidi sırayla işletir; ikincisi WHERE'e takılır
@@ -31,6 +32,8 @@ async function publishAssignment(assignmentId, { db = pool } = {}) {
     if (!row) throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
     if (row.is_published) throw new AppError(409, 'ALREADY_PUBLISHED', 'Ödev zaten yayında');
     assertFuture(row.due_at, 'dueAt');
+    // Quiz: en az bir soru ve soru puanları toplamı = azami puan
+    await assertQuizPublishable(client, row);
     ({ rows: [row] } = await client.query(
       `UPDATE assignments ${PUBLISH_SET} WHERE id = $1 AND is_published = FALSE RETURNING *`,
       [assignmentId],
@@ -59,6 +62,7 @@ async function publishScheduledAssignments(now = new Date(), { db = pool } = {})
         AND scheduled_publish_at IS NOT NULL
         AND scheduled_publish_at <= $1
         AND due_at > $1
+        AND ${PUBLISHABLE_SQL}
       RETURNING *`,
     [now],
   );

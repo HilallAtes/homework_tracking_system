@@ -1,5 +1,6 @@
 const express = require('express');
 const { pool } = require('../db');
+const { AppError } = require('../errors');
 const { authenticate, requireEnrollment } = require('../middleware');
 const { getFileStore, lazyUploader, formatFile } = require('./index');
 
@@ -35,6 +36,10 @@ function createSubmissionRouter({
     authenticate,
     requireEnrollment('assignment'),
     async (req, res, next) => {
+      // Quizler dosyayla değil /api/assignments/:id/quiz/attempts ile teslim edilir
+      if (req.assignment.kind === 'quiz') {
+        throw new AppError(409, 'QUIZ_ASSIGNMENT', 'Bu ödev bir quiz; dosya yüklenemez');
+      }
       await checkDeadline(pool, req.assignment.id, req.user.id, now());
       next();
     },

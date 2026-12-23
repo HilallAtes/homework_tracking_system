@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   Copy,
   Download,
+  FileQuestion,
   ListChecks,
   Paperclip,
   Pencil,
@@ -20,6 +21,7 @@ import AssignmentForm from '../components/AssignmentForm';
 import CourseAnnouncements from '../components/CourseAnnouncements';
 import CourseInsights from '../components/CourseInsights';
 import DuplicateAssignmentModal from '../components/DuplicateAssignmentModal';
+import QuizEditor from '../components/QuizEditor';
 import RubricEditor from '../components/RubricEditor';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
@@ -36,6 +38,7 @@ export default function CourseDetail() {
   const [error, setError] = useState('');
   const [mode, setMode] = useState(null); // null | 'new' | assignmentId (düzenleme)
   const [rubricFor, setRubricFor] = useState(null); // rubriği açık ödevin id'si
+  const [quizFor, setQuizFor] = useState(null); // quiz düzenleyicisi açık ödevin id'si
   const fileInput = useRef(null);
   const [fileTarget, setFileTarget] = useState(null);
   const [copySource, setCopySource] = useState(null); // "Kopyala" penceresindeki ödev
@@ -227,6 +230,11 @@ export default function CourseDetail() {
                         <p className="font-medium">{a.title}</p>
                       )}
                       <p className="text-xs text-slate-500">
+                        {a.kind === 'quiz' && (
+                          <span className="badge mr-1 bg-violet-100 text-violet-700" data-testid="quiz-kind-badge">
+                            Quiz
+                          </span>
+                        )}
                         Son teslim: {fmtDate(role === 'student' ? a.effectiveDueAt : a.dueAt)} • Ağırlık {a.weight}
                       </p>
                     </div>
@@ -281,15 +289,26 @@ export default function CourseDetail() {
                           >
                             <Copy className="h-3.5 w-3.5" /> Kopyala
                           </button>
-                          <button
-                            className="btn btn-secondary !px-2 !py-1 text-xs"
-                            onClick={() => setRubricFor(rubricFor === a.id ? null : a.id)}
-                            title="Rubrik"
-                            aria-label="Rubrik"
-                            data-testid="open-rubric"
-                          >
-                            <ListChecks className="h-3.5 w-3.5" />
-                          </button>
+                          {a.kind === 'quiz' ? (
+                            <button
+                              className="btn btn-secondary !px-2 !py-1 text-xs"
+                              onClick={() => setQuizFor(quizFor === a.id ? null : a.id)}
+                              title="Quiz soruları"
+                              data-testid="open-quiz"
+                            >
+                              <FileQuestion className="h-3.5 w-3.5" /> Quiz
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-secondary !px-2 !py-1 text-xs"
+                              onClick={() => setRubricFor(rubricFor === a.id ? null : a.id)}
+                              title="Rubrik"
+                              aria-label="Rubrik"
+                              data-testid="open-rubric"
+                            >
+                              <ListChecks className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           <button
                             className="btn btn-secondary !px-2 !py-1 text-xs"
                             onClick={() => pickFile(a)}
@@ -317,6 +336,11 @@ export default function CourseDetail() {
                         </>
                       )}
                     </div>
+                    {isInstructor && quizFor === a.id && a.kind === 'quiz' && (
+                      <div className="w-full">
+                        <QuizEditor assignment={a} onClose={() => setQuizFor(null)} />
+                      </div>
+                    )}
                     {isInstructor && rubricFor === a.id && (
                       <div className="w-full">
                         <RubricEditor assignment={a} onClose={() => setRubricFor(null)} />
