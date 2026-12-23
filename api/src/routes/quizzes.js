@@ -8,6 +8,7 @@ const { authenticate, requireCourseInstructor, requireEnrollment, validate } = r
 const { idParamSchema } = require('../services/assignments');
 const { checkDeadline } = require('../services/deadline');
 const { formatGrade, GRADE_SELECT, notifyGradePosted, round2 } = require('../services/grades');
+const { awardForSubmission } = require('../services/badges');
 const { cents } = require('../services/rubrics');
 const q = require('../services/quizzes');
 
@@ -287,7 +288,9 @@ router.post(
       client.release();
     }
     if (result.status === 'expired') throw new AppError(403, 'DEADLINE_PASSED', 'Teslim süresi doldu');
+    // Not hemen geri verildiyse rozetler notifyGradePosted içinde hesaplanır
     if (result.returned) await notifyGradePosted([result.notice]);
+    else await awardForSubmission(result.submission.id);
     const s = result.submission;
     res.status(201).json({
       attempt: { id: attempt.id, attemptNo: attempt.attempt_no, status: 'submitted', submittedAt: iso(s.submittedAt) },

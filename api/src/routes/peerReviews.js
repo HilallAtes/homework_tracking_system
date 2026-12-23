@@ -14,6 +14,7 @@ const {
   settingsBodySchema, reviewBodySchema, formatSettings, isEligible, assertEligible,
   loadSettings, loadCriteria, distribute, ensureDistributed,
 } = require('../services/peerReview');
+const { evaluateCourseBadges } = require('../services/badges');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 const num = (v) => (v == null ? null : Number(v));
@@ -360,6 +361,8 @@ peerReviewsRouter.put(
         WHERE id = $1`,
       [pr.id, score, req.body.comment, rubricScores ? JSON.stringify(rubricScores) : null],
     );
+    // "Akran Destekçisi" rozeti; hata fırlatmaz
+    await evaluateCourseBadges(pr.course_id, [pr.reviewer_id]);
     const { rows: [row] } = await pool.query(`${REVIEW_SELECT} WHERE pr.id = $1`, [pr.id]);
     res.status(200).json({
       review: {

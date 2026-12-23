@@ -275,6 +275,17 @@ export const services = {
   downloadAttendanceReport: (courseId, code) =>
     downloadFile(`/courses/${courseId}/attendance/report.csv`, `${code}-yoklama.csv`),
 
+  // Rozetler
+  getMyBadges: () => data(api.get('/badges/me')),
+  getCourseBadges: (courseId) => data(api.get(`/courses/${courseId}/badges`)),
+  // payload: { name, description?, icon?, color? }
+  createCourseBadge: (courseId, payload) => data(api.post(`/courses/${courseId}/badges`, payload)),
+  updateBadge: (id, payload) => data(api.patch(`/badges/${id}`, payload)),
+  deleteBadge: (id) => api.delete(`/badges/${id}`),
+  awardBadge: (id, studentIds, note = '') => data(api.post(`/badges/${id}/award`, { studentIds, note })),
+  revokeBadge: (id, studentId) => api.delete(`/badges/${id}/award/${studentId}`),
+  recomputeCourseBadges: (courseId) => data(api.post(`/courses/${courseId}/badges/recompute`)),
+
   // Takvim (from/to: ISO tarih)
   getCalendar: (from, to) => data(api.get('/calendar', { params: { from, to } })),
   getCalendarFeedToken: () => data(api.get('/calendar/feed-token')),

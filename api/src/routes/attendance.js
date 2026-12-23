@@ -21,6 +21,7 @@ const {
   formatSession,
   buildAttendanceCsv,
 } = require('../services/attendance');
+const { evaluateCourseBadges } = require('../services/badges');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 const idString = z.string().regex(/^[1-9]\d*$/, 'Kimlik pozitif tam sayı olmalı').transform(Number);
@@ -232,6 +233,7 @@ courseAttendanceRouter.post(
         { path: 'code', message: `Kalan deneme hakkı: ${result.error}` },
       ]);
     }
+    await evaluateCourseBadges(req.course.id, [studentId]);
     res.status(200).json({
       session: formatSession(result.session),
       status: result.record.status,
@@ -334,6 +336,8 @@ attendanceRouter.put(
                        marked_by = EXCLUDED.marked_by, marked_at = now()`,
       [req.attendanceSession.id, ids, records.map((r) => r.status), records.map((r) => r.note), req.user.id],
     );
+    // "Düzenli Katılım" rozeti; hata fırlatmaz
+    await evaluateCourseBadges(req.attendanceSession.course_id, ids);
     res.status(200).json({ session: await sessionDetail(req.attendanceSession) });
   },
 );

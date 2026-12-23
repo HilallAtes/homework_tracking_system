@@ -1664,6 +1664,83 @@ Derse kayıtlı olmayan öğrenci, aynı öğrencinin iki kez gönderilmesi, ge�
 
 Öğrenci × oturum matrisi (not çizelgesiyle aynı biçim: UTF-8 BOM, `;` ayırıcı, `,` ondalık, formül enjeksiyonuna karşı kaçış). Sütunlar: `Ad Soyad;E-posta;<oturum>...;Var;Geç;Yok;İzinli;Katılım oranı (%)`. Oturum başlığı `Başlık (gg.aa.yyyy ss:dd)` (İstanbul saati; başlık boşsa yalnızca tarih), hücreler `Var` / `Geç` / `Yok` / `İzinli`; işaretlenmemiş hücre boş kalır (başlamışsa oranda Yok sayılır). Dosya adı `<DERSKODU>-yoklama.csv`.
 
+## Rozetler
+
+"Rozetler" (Moodle Badges / Teams-Classroom takdiri). İki tür rozet vardır; rozetler notlara ve ortalamaya **etki etmez**. Veritabanı: `badges` (tanımlar), `user_badges` (verilen rozetler; aynı rozet aynı öğrenciye aynı derste bir kez: `UNIQUE NULLS NOT DISTINCT (badge_id, student_id, course_id)`).
+
+**Sistem rozetleri** (`isSystem: true`, `courseId: null`, `code` dolu) migration ile tanımlanır ve **ders başına** otomatik verilir. Yalnızca yayımlanmış, öğrenciye atanmış ve muaf tutulmadığı ödevler sayılır; grup ödevinde grubun teslimi tüm üyeler için geçerlidir. Bir kez verilen sistem rozeti otomatik geri alınmaz.
+
+| `code` | Ad | Ölçüt |
+|---|---|---|
+| `early_bird` | Erken Kuş | Derste en az 3 ödevin ilk teslimi son tarihten (ek süre varsa ek süreli tarihten) en az 24 saat önce |
+| `on_time` | Zamanında | Süresi dolan hiçbir ödev eksik ya da geç değil (son sürüm `isLate: false`) ve en az 3 ödev zamanında teslim edilmiş |
+| `full_marks` | Tam Puan | **Geri verilmiş** bir notta puan − geç cezası ≥ azami puan |
+| `regular_attendance` | Düzenli Katılım | Başlamış ve İzinli olmayan en az 5 oturum, katılım oranı ≥ %90 (Yoklama'daki tanım) |
+| `peer_helper` | Akran Destekçisi | Derste en az 3 akran değerlendirmesi gönderilmiş |
+
+Hesaplama şu olaylardan sonra ilgili öğrenciler için yapılır: dosya teslimi ve quiz gönderimi, notun geri verilmesi (`grade_posted` bildirimi giden her yer), yoklama işaretleme ve kodla yoklama, akran değerlendirmesi gönderme. Ayrıca `GET /api/badges/me` açılışında öğrencinin tüm dersleri ve `POST /api/courses/:id/badges/recompute` ile dersin tüm öğrencileri yeniden hesaplanır (geriye dönük doldurma). Yeni kazanılan her rozet için öğrenciye `badge_awarded` bildirimi gider (`relatedId` = ders id'si; arayüz `/badges`'e gider).
+
+**Ders rozetleri** (`isSystem: false`, `code: null`) dersin eğitmeni tarafından oluşturulur ve öğrencilere elle (isteğe bağlı notla) verilir, geri alınabilir.
+
+**Badge**
+
+```json
+{ "id": 9, "courseId": 7, "code": null, "isSystem": false, "name": "Haftanın Yıldızı", "description": "Derse katkı", "icon": "trophy", "color": "amber", "createdAt": "..." }
+```
+
+**BadgeAward**: `{ "student": { "id": 5, "fullName": "Ali" }, "awardedAt": "...", "awardedBy": { "id": 2, "fullName": "Ayşe Hoca" } | null, "note": "Harika sunum" }` (`awardedBy: null` → sistem verdi)
+
+| Alan | Kural |
+|---|---|
+| `name` | Zorunlu, kırpılır, 1–80 karakter |
+| `description` | İsteğe bağlı, en fazla 500 karakter |
+| `icon` | `award` (varsayılan), `star`, `trophy`, `medal`, `crown`, `rocket`, `heart`, `lightbulb`, `sparkles`, `target`, `thumbs-up`, `zap`, `book-open`, `flame`, `gem`, `sunrise`, `clock`, `calendar-check`, `handshake` |
+| `color` | `indigo` (varsayılan), `emerald`, `amber`, `rose`, `sky`, `violet`, `slate` |
+| `note` | İsteğe bağlı, en fazla 500 karakter |
+
+### `GET /api/badges/me` — öğrenci
+
+Önce öğrencinin kayıtlı olduğu derslerin sistem rozetleri hesaplanır. `earned`: tüm kazanılan rozetler (en yeni önce); `locked`: hiçbir derste kazanılmamış sistem rozetleri ve en çok ilerlenen dersteki durum (kayıtlı ders yoksa `progress: null`). Eğitmen/admin `403`. Yanıt `200`:
+
+```json
+{
+  "earned": [{ "badge": Badge, "course": { "id": 7, "code": "BM101", "name": "Programlama" }, "awardedAt": "...", "awardedBy": null, "note": "" }],
+  "locked": [{ "badge": Badge, "progress": { "current": 2, "target": 3, "hint": "2/3 ödev son tarihten en az 24 saat önce teslim edildi", "course": { "id": 7, "code": "BM101", "name": "Programlama" } } }]
+}
+```
+
+### `GET /api/courses/:id/badges` — dersin eğitmeni, kayıtlı öğrenci
+
+Sistem rozetleri önce, sonra dersin rozetleri. Eğitmen tüm verilenleri (yalnızca derse hâlâ kayıtlı öğrenciler), öğrenci yalnızca kendisininkini görür. Başka roller/kayıtsız `403`, ders yoksa `404`. Yanıt `200`: `{ "items": [{ ...Badge, "awardCount": 3, "awards": [BadgeAward] }] }`
+
+### `POST /api/courses/:id/badges` — dersin eğitmeni
+
+İstek: `{ "name": "Haftanın Yıldızı", "description"?: "", "icon"?: "trophy", "color"?: "amber" }`. Yanıt `201`: `{ "badge": Badge }`
+
+### `PATCH /api/badges/:id` — dersin eğitmeni
+
+Ders rozetinde en az bir alan (`name`, `description`, `icon`, `color`). Yanıt `200`: `{ "badge": Badge }`. Sistem rozetinde `403 SYSTEM_BADGE`.
+
+### `DELETE /api/badges/:id` — dersin eğitmeni
+
+Rozeti ve verilmiş tüm kopyalarını siler. Yanıt `204`. Sistem rozetinde `403 SYSTEM_BADGE`.
+
+### `POST /api/badges/:id/award` — dersin eğitmeni
+
+İstek: `{ "studentIds": [5, 6], "note"?: "Harika sunum" }` (1–500 öğrenci, hepsi derse kayıtlı olmalı; değilse `400`, hiçbiri verilmez). Zaten sahip olanlar atlanır (notu değişmez). Yeni verilenlere `badge_awarded` bildirimi gider. Sistem rozetinde `403 SYSTEM_BADGE`. Yanıt `200`:
+
+```json
+{ "awardedStudentIds": [5], "alreadyAwardedStudentIds": [6], "awards": [BadgeAward] }
+```
+
+### `DELETE /api/badges/:id/award/:studentId` — dersin eğitmeni
+
+Ders rozetini öğrenciden geri alır. Yanıt `204`; öğrencide rozet yoksa `404`.
+
+### `POST /api/courses/:id/badges/recompute` — dersin eğitmeni
+
+Dersin tüm kayıtlı öğrencileri için sistem rozetlerini yeniden hesaplar. Yanıt `200`: `{ "awarded": [{ "studentId": 5, "code": "early_bird" }] }` (yalnızca yeni verilenler)
+
 ## Ders kaynakları ve güncel gelişmeler
 
 Ders sayfasında iki kart: hakemli makale önerileri ve alandaki son gelişmeler. Veri sunucu tarafında ücretsiz, anahtar gerektirmeyen kaynaklardan çekilir; tarayıcı dış sitelere istek atmaz (CSP `connect-src 'self'` korunur).
@@ -1837,8 +1914,8 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 }
 ```
 
-- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`, `private_comment`
-- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider), `material_posted` için ders id'si (arayüz `/courses/:id#materyaller`'e gider), `private_comment` için ödev id'si (arayüz öğrenciyi `/assignments/:id`'ye, eğitmeni `/grading/:id`'ye götürür). Arayüz bildirime tıklanınca buna göre yönlendirir.
+- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`, `private_comment`, `badge_awarded`
+- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider), `material_posted` için ders id'si (arayüz `/courses/:id#materyaller`'e gider), `private_comment` için ödev id'si (arayüz öğrenciyi `/assignments/:id`'ye, eğitmeni `/grading/:id`'ye götürür), `badge_awarded` için ders id'si ya da `null` (arayüz öğrenciyi `/badges`'e götürür). Arayüz bildirime tıklanınca buna göre yönlendirir.
 
 `GET /api/notifications?unread=true&page=1&pageSize=20` — en yeni önce, sayfalı. `unread=true` yalnızca okunmamışları döner. Zil rozetindeki sayı için her yanıtta `unreadCount` gelir:
 
@@ -1931,8 +2008,8 @@ Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önc
 `api/src/notifications/notify.js`
 
 - `userIds`: alıcı kullanıcı id dizisi (boş dizi geçerli, hiçbir şey yapmaz)
-- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`, `private_comment`
-- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`, `private_comment`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`, `material_posted`)
+- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`, `private_comment`, `badge_awarded`
+- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`, `private_comment`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`, `material_posted`, `badge_awarded`)
 - Asla hata fırlatmaz; bildirim başarısız olsa da ana işlem geri alınmaz. Üye 2 bu fonksiyonu kendi transaction'ı **commit edildikten sonra** çağırır.
 
 ### Middleware ve yardımcılar — Üye 2 → Üye 3

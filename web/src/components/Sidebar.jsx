@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
+  Award,
   BarChart3,
   Bell,
   BookOpen,
@@ -18,6 +19,7 @@ const LINKS = {
     { to: '/catalog', label: 'Ders Kataloğu', icon: Library },
     { to: '/calendar', label: 'Takvim', icon: CalendarDays },
     { to: '/report', label: 'Karnem', icon: BarChart3 },
+    { to: '/badges', label: 'Rozetlerim', icon: Award },
     { to: '/notifications', label: 'Bildirimler', icon: Bell },
   ],
   instructor: [

@@ -3,6 +3,7 @@ const { pool } = require('../db');
 const { AppError } = require('../errors');
 const { authenticate, requireEnrollment } = require('../middleware');
 const { getFileStore, lazyUploader, formatFile } = require('./index');
+const { awardForSubmission } = require('../services/badges');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 
@@ -89,6 +90,8 @@ function createSubmissionRouter({
       } finally {
         client.release();
       }
+      // "Erken Kuş" / "Zamanında" rozetleri commit'ten sonra; hata fırlatmaz
+      await awardForSubmission(submission.id);
 
       res.status(201).json({
         submission: {
