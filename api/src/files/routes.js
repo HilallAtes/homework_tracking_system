@@ -74,6 +74,36 @@ filesRouter.get('/assignments/:fileId', validate({ params: fileIdParams }), asyn
   await sendStoredFile(res, 'assignments', file);
 });
 
+// Materyal dosyası: dersin eğitmeni ve derse kayıtlı öğrenciler (öğrenci için materyal yayında olmalı).
+// Öğrencinin indirmesi materyali "görüldü" sayar.
+filesRouter.get('/materials/:fileId', validate({ params: fileIdParams }), async (req, res) => {
+  const { rows: [file] } = await pool.query(
+    `SELECT f.*, m.is_published, c.instructor_id,
+            EXISTS (SELECT 1 FROM enrollments e WHERE e.course_id = m.course_id AND e.student_id = $2) AS enrolled
+     FROM material_files f
+     JOIN course_materials m ON m.id = f.material_id
+     JOIN courses c ON c.id = m.course_id
+     WHERE f.id = $1`,
+    [req.params.fileId, req.user.id],
+  );
+  if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  const { id, role } = req.user;
+  const isInstructor = role === 'instructor' && file.instructor_id === id;
+  const isStudent = role === 'student' && file.enrolled;
+  if (!isInstructor && !isStudent) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
+  if (isStudent && !file.is_published) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  if (isStudent) {
+    await pool.query(
+      `INSERT INTO material_views (material_id, student_id) VALUES ($1, $2)
+       ON CONFLICT (material_id, student_id) DO UPDATE SET last_viewed_at = now()`,
+      [file.material_id, id],
+    );
+  }
+  await sendStoredFile(res, 'materials', file);
+});
+
 // /api/assignments
 const assignmentFilesRouter = express.Router();
 
