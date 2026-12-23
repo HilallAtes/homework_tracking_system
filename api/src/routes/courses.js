@@ -16,6 +16,7 @@ const {
   assertFuture,
   assertSchedule,
 } = require('../services/assignments');
+const { assertTopicInCourse } = require('../services/materials');
 
 const router = express.Router();
 
@@ -427,6 +428,7 @@ router.post(
     const b = req.body;
     assertFuture(b.dueAt, 'dueAt');
     assertSchedule({ scheduledPublishAt: b.scheduledPublishAt, dueAt: b.dueAt, isPublished: false });
+    await assertTopicInCourse(pool, b.topicId, req.course.id);
     const client = await pool.connect();
     let row;
     try {
@@ -435,12 +437,12 @@ router.post(
         `INSERT INTO assignments (
            course_id, title, description, due_at, weight, max_points, allowed_extensions,
            max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
-           scheduled_publish_at, is_group
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+           scheduled_publish_at, is_group, topic_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING *`,
         [req.course.id, b.title, b.description, b.dueAt, b.weight, b.maxPoints, b.allowedExtensions,
           b.maxFileSizeBytes, b.latePolicy, b.lateWindowHours, b.latePenaltyPercent, b.missingCountsAsZero,
-          b.scheduledPublishAt, b.isGroup],
+          b.scheduledPublishAt, b.isGroup, b.topicId],
       ));
       // Seçili öğrencilere atama (boş/null: tüm sınıf)
       await setAssignees(client, row.id, req.course.id, b.assigneeIds);

@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
 import CourseAnnouncements from '../components/CourseAnnouncements';
 import CourseInsights from '../components/CourseInsights';
+import CourseMaterials from '../components/CourseMaterials';
 import DuplicateAssignmentModal from '../components/DuplicateAssignmentModal';
 import GroupManager from '../components/GroupManager';
 import RubricEditor from '../components/RubricEditor';
@@ -155,6 +156,16 @@ export default function CourseDetail() {
 
       {/* Duyurular: dersin eğitmeni ve kayıtlı öğrenciler (admin göremez) */}
       {role !== 'admin' && <CourseAnnouncements courseId={course.id} isInstructor={isInstructor} userId={user?.id} />}
+
+      {/* Materyaller: konular (haftalar) altında ders materyalleri ve konuya bağlı ödevler */}
+      {role !== 'admin' && (
+        <CourseMaterials
+          courseId={course.id}
+          isInstructor={isInstructor}
+          assignments={assignments}
+          onAssignmentsChange={load}
+        />
+      )}
 
       {role !== 'admin' && (
         <div className="card space-y-4">

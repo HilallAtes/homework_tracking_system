@@ -9,6 +9,7 @@ const { formatGrade, returnGrades, notifyGradePosted } = require('../services/gr
 const { formatFile, getFileStore } = require('../files');
 const { publishAssignment } = require('../services/publish');
 const { notify } = require('../notifications/notify');
+const { assertTopicInCourse } = require('../services/materials');
 const { cents, loadRubricScores, withRubricScores } = require('../services/rubrics');
 const { loadGroups, ungroupedStudents } = require('../services/groups');
 const {
@@ -45,6 +46,7 @@ const COLUMNS = {
   missingCountsAsZero: 'missing_counts_as_zero',
   scheduledPublishAt: 'scheduled_publish_at',
   isGroup: 'is_group',
+  topicId: 'topic_id',
 };
 
 router.get('/:id', authenticate, validate({ params: idParamSchema }), async (req, res) => {
@@ -110,6 +112,7 @@ router.patch(
       latePenaltyPercent: changes.latePenaltyPercent ?? current.late_penalty_percent,
     });
     if (issues.length > 0) throw validationError(issues);
+    if (changes.topicId !== undefined) await assertTopicInCourse(pool, changes.topicId, current.course_id);
 
     // Rubrik varsa azami puan, ölçüt puanlarının toplamından farklı olamaz
     if (changes.maxPoints !== undefined && changes.maxPoints !== current.max_points) {

@@ -1,6 +1,7 @@
 // Ödev nesnesi dönüşümü ve doğrulama şemaları (#16). Kurallar DB CHECK kısıtlarıyla aynıdır.
 const { z } = require('zod');
 const { AppError } = require('../errors');
+const { topicIdField } = require('./materials');
 
 const MAX_FILE_SIZE = 52428800; // 50 MB (Nginx gövde limiti)
 
@@ -27,6 +28,7 @@ function formatAssignment(row) {
     isPublished: row.is_published,
     publishedAt: iso(row.published_at),
     scheduledPublishAt: iso(row.scheduled_publish_at ?? null),
+    topicId: row.topic_id ?? null,
     // Atanan öğrenciler: null = tüm sınıf. Satıra withAssignees ile eklenir.
     assigneeIds: row.assignee_ids ?? null,
     assignedTo: row.assignee_ids
@@ -113,6 +115,8 @@ const fields = {
   assigneeIds: z.array(z.number().int('Öğrenci kimliği tam sayı olmalı').positive('Öğrenci kimliği pozitif olmalı'))
     .max(1000, 'En fazla 1000 öğrenci seçilebilir')
     .nullable(),
+  // Ödevin gruplandığı ders konusu ("Materyaller" bölümü); null: konusuz
+  topicId: topicIdField,
 };
 
 const createAssignmentSchema = z.object({
@@ -130,6 +134,7 @@ const createAssignmentSchema = z.object({
   isGroup: fields.isGroup.default(false),
   scheduledPublishAt: fields.scheduledPublishAt.default(null),
   assigneeIds: fields.assigneeIds.default(null),
+  topicId: fields.topicId.default(null),
 }).superRefine((v, ctx) => {
   for (const issue of lateRuleIssues(v)) ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
 });

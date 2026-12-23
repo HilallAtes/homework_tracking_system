@@ -26,6 +26,7 @@ Ortak hata biçimi:
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
 - [Raporlar](#raporlar)
 - [Duyurular](#duyurular)
+- [Materyaller ve konular](#materyaller-ve-konular)
 - [Takvim ve iCalendar aboneliği](#takvim-ve-icalendar-aboneliği)
 - [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
 - [Dosya yükleme hata kodları (#13)](#dosya-yükleme-hata-kodları-13)
@@ -106,6 +107,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
   "scheduledPublishAt": null,
   "assigneeIds": null,
   "assignedTo": { "type": "all", "count": null },
+  "topicId": null,
   "createdAt": "2026-10-24T15:00:00.000Z",
   "updatedAt": "2026-10-25T08:00:00.000Z"
 }
@@ -128,6 +130,7 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 | `assigneeIds` | Ödevin atandığı öğrenciler (isteğe bağlı, varsayılan `null`). `null` ya da `[]`: dersin tüm öğrencileri. Her kimlik derse kayıtlı bir öğrenci olmalıdır (değilse `400`, `path: "assigneeIds"`); tekrarlar tekilleştirilir, en fazla 1000. Yanıtta artan sıralı liste ya da `null`. **Yalnızca eğitmene döner** |
 | `isGroup` | Grup ödevi (isteğe bağlı, varsayılan `false`). `true` ise teslim ve not gruba aittir; bkz. [Grup ödevleri](#grup-ödevleri). Teslim almış ödevde değiştirilemez (`409 HAS_SUBMISSIONS`); `false` yapılınca gruplar silinir. Kopyalamada ayar kopyalanır, gruplar kopyalanmaz |
 | `assignedTo` | Yalnızca yanıtta, yalnızca eğitmene: `{ "type": "all", "count": null }` ya da `{ "type": "students", "count": 3 }` |
+| `topicId` | Ödevin gruplandığı ders konusu ([Materyaller ve konular](#materyaller-ve-konular)); isteğe bağlı, varsayılan `null`. Aynı dersin konusu olmalı (değilse `400`, `path: "topicId"`). Konu silinince `null` olur. Kopyalamada aktarılmaz |
 
 #### Atanan öğrenciler
 
@@ -1096,6 +1099,112 @@ Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (yorum yoksa ya da başka duyuruya aitse)
 
+## Materyaller ve konular
+
+Ders sayfasındaki "Materyaller" bölümü (Classroom'daki "Sınıf çalışmaları → Materyal", Moodle'ın haftalık bölümleri gibi). Eğitmen dersi **konulara** ("1. Hafta: Giriş") böler, konulara başlık, açıklama, dış bağlantılar ve dosyalardan oluşan **materyaller** ekler. Ödevler de `topicId` ile bir konuya bağlanabilir. Dersin eğitmeni her şeyi, derse kayıtlı öğrenciler yalnızca **yayındaki** materyalleri görür; admin ve derse kayıtsız kullanıcılar `403 FORBIDDEN` alır. Öğrenci taslak materyale erişmeye çalışırsa `404 NOT_FOUND`.
+
+Materyal ilk kez yayınlandığında (oluştururken `isPublished: true` ya da sonradan `PATCH`) derse kayıtlı öğrencilere `material_posted` bildirimi gider (başlık: `Yeni materyal (CEN317): <başlık>`, `relatedId`: ders id'si; arayüz `/courses/:id#materyaller`'e gider). Yayından kaldırıp yeniden yayınlamak tekrar bildirim göndermez.
+
+**Görüldü takibi:** Öğrenci `GET /api/materials/:id` ile materyali açtığında ya da materyal dosyasını indirdiğinde `material_views` tablosuna yazılır (öğrenci başına bir satır; ilk ve son açılış). Eğitmen listede `viewCount` / `studentCount` görür ("12/30 öğrenci açtı"); yalnızca derse hâlâ kayıtlı öğrenciler sayılır.
+
+**Topic**
+
+```json
+{ "id": 3, "courseId": 7, "title": "1. Hafta: Giriş", "position": 0, "createdAt": "2026-12-01T10:00:00.000Z" }
+```
+
+**Material**
+
+```json
+{
+  "id": 10,
+  "courseId": 7,
+  "topicId": 3,
+  "title": "Giriş slaytları",
+  "description": "Derse gelmeden okuyun",
+  "links": ["https://example.com/video"],
+  "position": 0,
+  "isPublished": true,
+  "publishedAt": "2026-12-10T10:00:00.000Z",
+  "author": { "id": 2, "fullName": "Dr. Ayşe Demir" },
+  "files": [{ "id": 5, "originalName": "hafta1.pdf", "sizeBytes": 20480 }],
+  "createdAt": "2026-12-10T09:00:00.000Z",
+  "updatedAt": "2026-12-10T10:00:00.000Z",
+  "viewCount": 12,
+  "studentCount": 30
+}
+```
+
+| Alan | Kural |
+|---|---|
+| `title` | Boş olamaz, en fazla 200 karakter (konu başlığı da aynı) |
+| `description` | İsteğe bağlı, en fazla 10000 karakter |
+| `links` | En fazla 20 adres; her biri `http://` veya `https://` ile başlayan geçerli URL (`javascript:`, `ftp:` vb. `400`) |
+| `topicId` | `null` (konusuz) ya da aynı dersin konusu |
+| `position` | Konu içindeki sıra (0'dan). `PATCH` ile verilirse materyal o sıraya taşınır, grup yeniden numaralanır |
+| `viewCount`, `studentCount` | **Yalnızca eğitmene** döner |
+| `viewedAt` | **Yalnızca öğrenciye** döner: ilk açılış zamanı ya da `null` |
+
+Materyal dosyaları: `pdf`, `pptx`, `ppt`, `docx`, `doc`, `xlsx`, `xls`, `zip`, `png`, `jpg`, `jpeg`, `txt`, `md`, `csv`; en fazla 25 MB. İçerik imzası uzantıyla uyuşmalı ([hata kodları](#dosya-yükleme-hata-kodları-13)).
+
+### `GET /api/courses/:id/topics` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "items": [Topic] }` (`position`, sonra `id` sırasıyla)
+
+### `POST /api/courses/:id/topics` — dersin eğitmeni
+
+İstek: `{ "title": "1. Hafta: Giriş" }`. Yeni konu en sona eklenir. Yanıt `201`: `{ "topic": Topic }`
+
+### `PATCH /api/topics/:id` — dersin eğitmeni
+
+İstek: `{ "title"?: "...", "position"?: 0 }`. `position` verilirse konu o sıraya taşınır (sondan büyükse sona), dersin konuları 0'dan yeniden numaralanır. Yanıt `200`: `{ "topic": Topic }`
+
+### `DELETE /api/topics/:id` — dersin eğitmeni
+
+Konu silinir; içindeki materyaller ve ödevler konusuz kalır (`topicId: null`). Yanıt `204`
+
+### `GET /api/courses/:id/materials` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "items": [Material] }` — öğrenciye yalnızca yayındakiler. Sıra: `position`, `id` (arayüz `topicId`'ye göre gruplar).
+
+### `POST /api/courses/:id/materials` — dersin eğitmeni
+
+İstek: `{ "title": "...", "description"?: "", "links"?: [], "topicId"?: null, "isPublished"?: false }`. Materyal konusunun sonuna eklenir. Dosyalar ayrıca yüklenir. Yanıt `201`: `{ "material": Material }`
+
+### `GET /api/materials/:id` — dersin eğitmeni, kayıtlı öğrenci
+
+Öğrenci için materyali "görüldü" olarak işaretler. Yanıt `200`: `{ "material": Material }`
+
+### `PATCH /api/materials/:id` — dersin eğitmeni
+
+İstek: `title`, `description`, `links`, `topicId`, `isPublished`, `position` alanlarından herhangileri. Konusu değişen materyal (`position` verilmediyse) yeni konusunun sonuna gider. Yanıt `200`: `{ "material": Material }`
+
+### `DELETE /api/materials/:id` — dersin eğitmeni
+
+Materyal ve dosyaları (diskten de) silinir. Yanıt `204`
+
+### `GET /api/materials/:id/views` — dersin eğitmeni
+
+Derse kayıtlı tüm öğrenciler; açanlar önce. Yanıt `200`:
+
+```json
+{ "items": [{ "student": { "id": 5, "fullName": "Ali Kaya", "email": "ali@ogr.edu.tr" }, "viewedAt": "2026-12-11T10:00:00.000Z", "lastViewedAt": "2026-12-12T09:00:00.000Z" }] }
+```
+
+Açmayan öğrencide `viewedAt` ve `lastViewedAt` `null`.
+
+### `POST /api/materials/:id/files` — dersin eğitmeni
+
+`multipart/form-data`, `file` alanı, tek dosya. Yanıt `201`: `{ "file": { "id": 5, "originalName": "hafta1.pdf", "sizeBytes": 20480 } }`
+
+### `DELETE /api/materials/:id/files/:fileId` — dersin eğitmeni
+
+Dosya satırı ve diskteki dosya silinir. Yanıt `204`; dosya bu materyalin değilse `404`.
+
+### `GET /api/files/materials/:fileId` — dersin eğitmeni, kayıtlı öğrenci
+
+Dosyayı orijinal adıyla indirir. Öğrenci için materyal yayında olmalı (değilse `404`); indirme materyali "görüldü" sayar. Başka eğitmen ve kayıtsız öğrenci `403`.
+
 ## Ders kaynakları ve güncel gelişmeler
 
 Ders sayfasında iki kart: hakemli makale önerileri ve alandaki son gelişmeler. Veri sunucu tarafında ücretsiz, anahtar gerektirmeyen kaynaklardan çekilir; tarayıcı dış sitelere istek atmaz (CSP `connect-src 'self'` korunur).
@@ -1245,6 +1354,7 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 |---|---|---|---|
 | POST | `/api/assignments/:id/files` | Dersin eğitmeni | Yönerge dosyası yükleme (`multipart`, `file` alanı) |
 | GET | `/api/files/assignments/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Yönerge dosyasını indirme |
+| GET | `/api/files/materials/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Materyal dosyasını indirme (öğrenci için materyal yayında olmalı) |
 | GET | `/api/files/submissions/:fileId` | Dersin eğitmeni, dosyanın sahibi öğrenci | Teslim dosyasını indirme; başkası `403` |
 | GET | `/api/notifications` | Herkes | Kullanıcının bildirimleri |
 | PATCH | `/api/notifications/:id/read` | Bildirimin sahibi | Okundu işaretle |
@@ -1268,8 +1378,8 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 }
 ```
 
-- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`
-- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider). Arayüz bildirime tıklanınca buna göre yönlendirir.
+- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`
+- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider), `material_posted` için ders id'si (arayüz `/courses/:id#materyaller`'e gider). Arayüz bildirime tıklanınca buna göre yönlendirir.
 
 `GET /api/notifications?unread=true&page=1&pageSize=20` — en yeni önce, sayfalı. `unread=true` yalnızca okunmamışları döner. Zil rozetindeki sayı için her yanıtta `unreadCount` gelir:
 
@@ -1304,6 +1414,7 @@ Doğrulanan dosya `createFileStore().save(kind, req.file)` ile `storage/tmp/`'de
 storage/tmp/<uuid>           doğrulama bekleyen geçici dosya
 storage/submissions/<uuid>   öğrenci teslimleri  → submission_files
 storage/assignments/<uuid>   yönerge dosyaları   → assignment_files
+storage/materials/<uuid>     materyal dosyaları  → material_files
 ```
 
 `save()` dönüşü, dosya tablolarına yazılacak alanlar:
@@ -1361,8 +1472,8 @@ Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önc
 `api/src/notifications/notify.js`
 
 - `userIds`: alıcı kullanıcı id dizisi (boş dizi geçerli, hiçbir şey yapmaz)
-- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`
-- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`)
+- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`
+- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`, `material_posted`)
 - Asla hata fırlatmaz; bildirim başarısız olsa da ana işlem geri alınmaz. Üye 2 bu fonksiyonu kendi transaction'ı **commit edildikten sonra** çağırır.
 
 ### Middleware ve yardımcılar — Üye 2 → Üye 3
