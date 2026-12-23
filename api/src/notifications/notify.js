@@ -2,6 +2,7 @@ const { pool } = require('../db');
 
 const KINDS = [
   'assignment_published', 'grade_posted', 'deadline_reminder', 'announcement', 'material_posted', 'private_comment',
+  'badge_awarded',
 ];
 
 function logError(err) {

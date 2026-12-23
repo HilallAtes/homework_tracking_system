@@ -14,6 +14,7 @@ const KIND_LABELS = {
   announcement: 'Duyuru',
   material_posted: 'Yeni materyal',
   private_comment: 'Özel yorum',
+  badge_awarded: 'Yeni rozet',
 };
 
 /* Bildirim merkezi (#21): GET /api/notifications, okundu işaretleme. */
@@ -54,7 +55,8 @@ export default function Notifications() {
 
   // Bildirime tıklanınca relatedId'ye göre yönlendir (docs/api.md): ödev bildirimi → ödev, not → ödev listesi,
   // duyuru → dersin duyurular bölümü, materyal → dersin materyaller bölümü (relatedId ders id'sidir),
-  // özel yorum → öğrencide ödev sayfası, eğitmende notlandırma ekranı (relatedId ödev id'sidir)
+  // özel yorum → öğrencide ödev sayfası, eğitmende notlandırma ekranı (relatedId ödev id'sidir),
+  // rozet → öğrencinin Rozetlerim sayfası
   const open = async (n) => {
     try {
       await markRead(n);
@@ -72,6 +74,8 @@ export default function Notifications() {
       navigate(`/assignments/${n.relatedId}`);
     } else if (role === 'student' && n.kind === 'grade_posted') {
       navigate('/report');
+    } else if (role === 'student' && n.kind === 'badge_awarded') {
+      navigate('/badges');
     } else {
       load();
     }

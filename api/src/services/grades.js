@@ -2,6 +2,7 @@
 const { pool } = require('../db');
 const { notify } = require('../notifications/notify');
 const { sameOwner, ownerIds } = require('./submissions');
+const { awardForSubmission } = require('./badges');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -70,11 +71,12 @@ async function returnGrades(db, { assignmentId, submissionIds = null, userId }) 
 }
 
 // Geri verilen her not için öğrenciye grade_posted bildirimi (related_id = teslim).
-// Grup tesliminde grubun tüm üyeleri bildirim alır.
+// Grup tesliminde grubun tüm üyeleri bildirim alır. Ardından "Tam Puan" gibi rozetler hesaplanır.
 async function notifyGradePosted(items) {
   for (const it of items) {
     const ids = await ownerIds(pool, it);
     if (ids.length > 0) await notify(ids, 'grade_posted', `Notunuz girildi: ${it.title}`, it.submissionId);
+    await awardForSubmission(it.submissionId);
   }
 }
 

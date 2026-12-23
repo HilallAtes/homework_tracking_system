@@ -19,6 +19,7 @@ import TeacherGrading from './pages/TeacherGrading';
 import TeacherDashboard from './pages/TeacherDashboard';
 import StudentReport from './pages/StudentReport';
 import Calendar from './pages/Calendar';
+import Badges from './pages/Badges';
 
 /* Global bildirimler (client.js → 'app:toast' olayı; 413/415 hataları dahil) */
 function Toaster() {
@@ -157,6 +158,7 @@ export default function App() {
               <Route path="/assignments/:id" element={<AssignmentDetail />} />
               <Route path="/report" element={<StudentReport />} />
               <Route path="/catalog" element={<CourseCatalog />} />
+              <Route path="/badges" element={<Badges />} />
             </Route>
 
             {/* Sadece eğitmen */}

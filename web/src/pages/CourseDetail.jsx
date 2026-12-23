@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import AssignmentForm from '../components/AssignmentForm';
 import CourseAnnouncements from '../components/CourseAnnouncements';
 import CourseAttendance from '../components/CourseAttendance';
+import CourseBadges from '../components/CourseBadges';
 import CourseInsights from '../components/CourseInsights';
 import CourseMaterials from '../components/CourseMaterials';
 import DuplicateAssignmentModal from '../components/DuplicateAssignmentModal';
@@ -406,6 +407,9 @@ export default function CourseDetail() {
       {role !== 'admin' && (
         <CourseAttendance courseId={course.id} courseCode={course.code} isInstructor={isInstructor} />
       )}
+
+      {/* Rozetler: eğitmen ders rozeti oluşturur ve verir; öğrenci dersteki rozetlerini görür */}
+      {role !== 'admin' && <CourseBadges courseId={course.id} isInstructor={isInstructor} students={students} />}
 
       <CourseInsights courseId={course.id} />
 
