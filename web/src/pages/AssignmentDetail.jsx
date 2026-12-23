@@ -5,6 +5,7 @@ import { services, getErrorMessage, toast } from '../api/client';
 import CountdownTimer from '../components/CountdownTimer';
 import FileUploadProgress from '../components/FileUploadProgress';
 import FeedbackThread from '../components/FeedbackThread';
+import { PeerReviewStudentCard } from '../components/PeerReview';
 import { PrivateCommentsCard } from '../components/PrivateComments';
 import QuizTaker from '../components/QuizTaker';
 import Spinner from '../components/Spinner';
@@ -326,6 +327,8 @@ export default function AssignmentDetail() {
           )}
         </div>
       )}
+
+      {!isQuiz && !a.isGroup && <PeerReviewStudentCard assignmentId={a.id} />}
 
       <PrivateCommentsCard assignmentId={a.id} />
     </div>
