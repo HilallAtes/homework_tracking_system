@@ -23,7 +23,13 @@ vi.mock('../api/client', async (orig) => {
   };
 });
 
-const SETTINGS = { timeLimitMinutes: null, maxAttempts: 1, shuffleQuestions: false, showCorrectAnswers: true, autoReturn: true };
+const SETTINGS = {
+  timeLimitMinutes: null,
+  maxAttempts: 1,
+  shuffleQuestions: false,
+  showCorrectAnswers: true,
+  autoReturn: true,
+};
 
 beforeEach(() => {
   Object.values(services).forEach((fn) => fn.mockReset?.());
@@ -164,7 +170,16 @@ describe('QuizTaker — öğrenci', () => {
     fireEvent.change(screen.getByTestId('answer-32-text'), { target: { value: 'Cevabım' } });
     services.getQuiz.mockResolvedValue(summary({ attemptsUsed: 1 }));
     services.getMyQuizAttempts.mockResolvedValue({
-      items: [{ id: 77, attemptNo: 1, status: 'submitted', submittedAt: new Date().toISOString(), grade: null, results: null }],
+      items: [
+        {
+          id: 77,
+          attemptNo: 1,
+          status: 'submitted',
+          submittedAt: new Date().toISOString(),
+          grade: null,
+          results: null,
+        },
+      ],
     });
     fireEvent.click(screen.getByTestId('quiz-submit'));
     expect(confirm).toHaveBeenCalled();
