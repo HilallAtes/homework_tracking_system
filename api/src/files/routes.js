@@ -30,10 +30,17 @@ async function sendStoredFile(res, kind, row) {
 const filesRouter = express.Router();
 filesRouter.use(authenticate);
 
-// Teslim dosyası: yalnızca dosyanın sahibi öğrenci (grup tesliminde grubun üyeleri) ve dersin eğitmeni
+// Teslim dosyası: yalnızca dosyanın sahibi öğrenci (grup tesliminde grubun üyeleri), dersin eğitmeni
+// ve bu teslim sürümü kendisine akran değerlendirmesi için atanmış öğrenci (derse kayıtlı, ödev
+// yayında ve kendisine atanmış olmalı; yalnızca atanan sürümün dosyası)
 filesRouter.get('/submissions/:fileId', validate({ params: fileIdParams }), async (req, res) => {
   const { rows: [file] } = await pool.query(
-    `SELECT f.*, c.instructor_id, is_submission_of(s.student_id, s.group_id, $2) AS is_owner
+    `SELECT f.*, c.instructor_id, is_submission_of(s.student_id, s.group_id, $2) AS is_owner,
+            (a.is_published AND is_assigned_to(a.id, $2)
+              AND EXISTS (SELECT 1 FROM enrollments e WHERE e.course_id = a.course_id AND e.student_id = $2)
+              AND EXISTS (SELECT 1 FROM peer_review_settings ps WHERE ps.assignment_id = a.id)
+              AND EXISTS (SELECT 1 FROM peer_review_assignments pr
+                           WHERE pr.submission_id = s.id AND pr.reviewer_id = $2)) AS is_peer_reviewer
      FROM submission_files f
      JOIN submissions s ON s.id = f.submission_id
      JOIN assignments a ON a.id = s.assignment_id
@@ -44,7 +51,7 @@ filesRouter.get('/submissions/:fileId', validate({ params: fileIdParams }), asyn
   if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
 
   const { id, role } = req.user;
-  const isOwner = role === 'student' && file.is_owner;
+  const isOwner = role === 'student' && (file.is_owner || file.is_peer_reviewer);
   const isInstructor = role === 'instructor' && file.instructor_id === id;
   if (!isOwner && !isInstructor) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
 

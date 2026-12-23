@@ -131,6 +131,16 @@ export const services = {
   excuseStudent: (assignmentId, studentId, reason = '') =>
     data(api.put(`/assignments/${assignmentId}/excusals/${studentId}`, { reason })),
   unexcuseStudent: (assignmentId, studentId) => api.delete(`/assignments/${assignmentId}/excusals/${studentId}`),
+  // Akran değerlendirmesi (biçimlendirici; nota girmez)
+  getPeerReviewSettings: (assignmentId) => data(api.get(`/assignments/${assignmentId}/peer-review/settings`)),
+  savePeerReviewSettings: (assignmentId, payload) =>
+    data(api.put(`/assignments/${assignmentId}/peer-review/settings`, payload)),
+  disablePeerReview: (assignmentId) => api.delete(`/assignments/${assignmentId}/peer-review/settings`),
+  distributePeerReviews: (assignmentId) => data(api.post(`/assignments/${assignmentId}/peer-review/distribute`)),
+  getPeerReviewTasks: (assignmentId) => data(api.get(`/assignments/${assignmentId}/peer-review/my-tasks`)),
+  getReceivedPeerReviews: (assignmentId) => data(api.get(`/assignments/${assignmentId}/peer-review/received`)),
+  getPeerReviewOverview: (assignmentId) => data(api.get(`/assignments/${assignmentId}/peer-review/overview`)),
+  submitPeerReview: (reviewId, payload) => data(api.put(`/peer-reviews/${reviewId}`, payload)),
   // Özel yorumlar: öğrenci kendi konuşmasını, eğitmen studentId ile öğrencinin konuşmasını kullanır
   getPrivateComments: (assignmentId, studentId) =>
     data(api.get(`/assignments/${assignmentId}/private-comments`, { params: studentId ? { studentId } : {} })),

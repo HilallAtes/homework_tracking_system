@@ -17,6 +17,7 @@ import ExtensionModal from '../components/ExtensionModal';
 import FeedbackThread from '../components/FeedbackThread';
 import GradeForm from '../components/GradeForm';
 import GradeStatsCard from '../components/GradeStatsCard';
+import { PeerReviewPanel } from '../components/PeerReview';
 import PrivateComments from '../components/PrivateComments';
 import QuizAttemptReview from '../components/QuizAttemptReview';
 import SimilarityPanel from '../components/SimilarityPanel';
@@ -327,6 +328,7 @@ function GradingTable({ assignmentId }) {
 
       <GradeStatsCard assignmentId={assignment.id} refreshKey={reloads} />
       <SimilarityPanel assignmentId={assignment.id} />
+      {!isQuiz && !assignment.isGroup && <PeerReviewPanel assignment={assignment} />}
 
       <div className="space-y-3">
         {items.length === 0 && (

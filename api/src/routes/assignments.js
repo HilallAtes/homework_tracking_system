@@ -119,6 +119,13 @@ router.patch(
     if ((changes.kind ?? current.kind) === 'quiz' && (changes.isGroup ?? current.is_group)) {
       throw validationError([{ path: 'isGroup', message: 'Quiz grup ödevi olamaz' }]);
     }
+    // Akran değerlendirmesi açık ödev grup ödevine ya da quize dönüştürülemez
+    if ((changes.isGroup && !current.is_group) || (changes.kind === 'quiz' && current.kind !== 'quiz')) {
+      const { rowCount } = await pool.query('SELECT 1 FROM peer_review_settings WHERE assignment_id = $1', [current.id]);
+      if (rowCount > 0) {
+        throw new AppError(409, 'PEER_REVIEW_ENABLED', 'Akran değerlendirmesi açık ödev grup ödevi ya da quiz yapılamaz');
+      }
+    }
     // Tür (dosya/quiz) yalnızca taslakta ve teslim yokken değişir
     if (changes.kind !== undefined && changes.kind !== current.kind) {
       if (current.is_published) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödevin türü değiştirilemez');
