@@ -1,5 +1,5 @@
 // Ödev bazında not istatistikleri: eğitmenin not dağılımı grafiği için.
-// Her öğrencinin SON teslim sürümünün notu kullanılır; puan = points - late_penalty_applied.
+// Yalnızca ödevin atandığı öğrenciler sayılır. Her öğrencinin SON teslim sürümünün notu kullanılır; puan = points - late_penalty_applied.
 const { buildDistribution } = require('./reports');
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -33,7 +33,7 @@ async function getAssignmentGradeStats(db, assignment) {
           WHERE s.assignment_id = $1 AND s.student_id = e.student_id
           ORDER BY s.version DESC LIMIT 1
        ) l ON TRUE
-      WHERE e.course_id = $2`,
+      WHERE e.course_id = $2 AND is_assigned_to($1, e.student_id)`,
     [assignment.id, assignment.course_id],
   );
 

@@ -10,9 +10,13 @@ const { assertFuture } = require('./assignments');
 // ve satır dönmez, böylece bildirim de ikinci kez gitmez.
 const PUBLISH_SET = 'SET is_published = TRUE, published_at = now(), scheduled_publish_at = NULL';
 
-// Dersin tüm öğrencilerine "Yeni ödev" bildirimi. Commit'ten sonra çağrılır; hata fırlatmaz.
+// Ödevin atandığı öğrencilere (atama yoksa dersin tüm öğrencilerine) "Yeni ödev" bildirimi.
+// Commit'ten sonra çağrılır; hata fırlatmaz.
 async function notifyAssignmentPublished(row, { db = pool } = {}) {
-  const { rows } = await db.query('SELECT student_id FROM enrollments WHERE course_id = $1', [row.course_id]);
+  const { rows } = await db.query(
+    'SELECT student_id FROM enrollments WHERE course_id = $1 AND is_assigned_to($2, student_id)',
+    [row.course_id, row.id],
+  );
   return notify(rows.map((r) => r.student_id), 'assignment_published', `Yeni ödev: ${row.title}`, row.id, { db });
 }
 

@@ -192,6 +192,11 @@ async function handleRequireEnrollment(explicitType, req, res, next) {
     if (assignment.is_published === false) {
       throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
     }
+    // Seçili öğrencilere atanmış ödevi diğer öğrenciler göremez (taslak gibi 404)
+    const { rows: [assigned] } = await pool.query('SELECT is_assigned_to($1, $2) AS ok', [assignment.id, req.user.id]);
+    if (!assigned.ok) {
+      throw new AppError(404, 'NOT_FOUND', 'Ödev bulunamadı');
+    }
     req.assignment = assignment;
     return next();
   }
