@@ -14,6 +14,9 @@ export const pct = (v) => `%${Math.round(v * 100)}`;
 
 /* Benzerlik (intihal) kontrolü (GET /api/assignments/:id/similarity).
  * Dosyalar sunucuda okunduğu için istek eğitmen düğmeye basınca atılır. */
+// Grup ödevinde karşılaştırılan birim gruptur: "Grup adı (yükleyen)"
+const who = (x) => (x.group ? `${x.group.name} (${x.student.fullName})` : x.student.fullName);
+
 export default function SimilarityPanel({ assignmentId }) {
   const [threshold, setThreshold] = useState(0.2);
   const [result, setResult] = useState(null);
@@ -81,11 +84,11 @@ export default function SimilarityPanel({ assignmentId }) {
                 const level = LEVELS[p.level] || LEVELS.low;
                 const [a, b] = p.students;
                 return (
-                  <li key={`${a.student.id}-${b.student.id}`} className="p-3 text-sm" data-testid="similarity-pair">
+                  <li key={`${a.submissionId}-${b.submissionId}`} className="p-3 text-sm" data-testid="similarity-pair">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="font-medium">
-                          {a.student.fullName} ↔ {b.student.fullName}
+                          {who(a)} ↔ {who(b)}
                         </p>
                         <p className="truncate text-xs text-slate-500">
                           {a.fileName} • {b.fileName}
@@ -134,8 +137,8 @@ export default function SimilarityPanel({ assignmentId }) {
               <p className="font-medium">Metni karşılaştırılamayanlar:</p>
               <ul className="list-inside list-disc">
                 {result.skipped.map((s) => (
-                  <li key={s.student.id}>
-                    {s.student.fullName} ({s.fileName}): {s.message}
+                  <li key={s.submissionId}>
+                    {who(s)} ({s.fileName}): {s.message}
                   </li>
                 ))}
               </ul>

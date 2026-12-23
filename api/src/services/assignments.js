@@ -23,6 +23,8 @@ function formatAssignment(row) {
     lateWindowHours: row.late_window_hours,
     latePenaltyPercent: row.late_penalty_percent,
     missingCountsAsZero: row.missing_counts_as_zero,
+    // Grup ödevi: teslim ve not gruba aittir (gruplar /api/assignments/:id/groups)
+    isGroup: row.is_group ?? false,
     isPublished: row.is_published,
     publishedAt: iso(row.published_at),
     scheduledPublishAt: iso(row.scheduled_publish_at ?? null),
@@ -62,10 +64,11 @@ const STUDENT_ASSIGNMENT_SELECT = `
          COALESCE(e.new_due_at, a.due_at) AS effective_due_at,
          s.is_late AS latest_submission_late
     FROM assignments a
-    LEFT JOIN extensions e ON e.assignment_id = a.id AND e.student_id = $2
+    -- Ek süre (grup ödevinde grubun ortak ek süresi) ve son sürüm (grup ödevinde grubun teslimi)
+    LEFT JOIN LATERAL (SELECT extension_due_at(a.id, $2) AS new_due_at) e ON TRUE
     LEFT JOIN LATERAL (
       SELECT is_late FROM submissions
-       WHERE assignment_id = a.id AND student_id = $2
+       WHERE assignment_id = a.id AND is_submission_of(student_id, group_id, $2)
        ORDER BY version DESC LIMIT 1
     ) s ON TRUE
 `;
@@ -105,6 +108,7 @@ const fields = {
   latePenaltyPercent: z.number().int('Ceza tam sayı olmalı')
     .min(0, 'Ceza 0–100 olmalı').max(100, 'Ceza 0–100 olmalı'),
   missingCountsAsZero: z.boolean(),
+  isGroup: z.boolean({ message: 'isGroup true/false olmalı' }),
   // null: zamanlanmış yayını kaldırır
   scheduledPublishAt: dateField.nullable(),
   // null ya da []: tüm sınıf; aksi halde yalnızca bu öğrenciler (derse kayıtlı olmalı)
@@ -127,6 +131,7 @@ const createAssignmentSchema = z.object({
   lateWindowHours: fields.lateWindowHours.default(0),
   latePenaltyPercent: fields.latePenaltyPercent.default(0),
   missingCountsAsZero: fields.missingCountsAsZero.default(true),
+  isGroup: fields.isGroup.default(false),
   scheduledPublishAt: fields.scheduledPublishAt.default(null),
   assigneeIds: fields.assigneeIds.default(null),
   topicId: fields.topicId.default(null),

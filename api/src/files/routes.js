@@ -30,21 +30,21 @@ async function sendStoredFile(res, kind, row) {
 const filesRouter = express.Router();
 filesRouter.use(authenticate);
 
-// Teslim dosyası: yalnızca dosyanın sahibi öğrenci ve dersin eğitmeni
+// Teslim dosyası: yalnızca dosyanın sahibi öğrenci (grup tesliminde grubun üyeleri) ve dersin eğitmeni
 filesRouter.get('/submissions/:fileId', validate({ params: fileIdParams }), async (req, res) => {
   const { rows: [file] } = await pool.query(
-    `SELECT f.*, s.student_id, c.instructor_id
+    `SELECT f.*, c.instructor_id, is_submission_of(s.student_id, s.group_id, $2) AS is_owner
      FROM submission_files f
      JOIN submissions s ON s.id = f.submission_id
      JOIN assignments a ON a.id = s.assignment_id
      JOIN courses c ON c.id = a.course_id
      WHERE f.id = $1`,
-    [req.params.fileId],
+    [req.params.fileId, req.user.id],
   );
   if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
 
   const { id, role } = req.user;
-  const isOwner = role === 'student' && file.student_id === id;
+  const isOwner = role === 'student' && file.is_owner;
   const isInstructor = role === 'instructor' && file.instructor_id === id;
   if (!isOwner && !isInstructor) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
 
