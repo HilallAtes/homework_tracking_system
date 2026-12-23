@@ -22,6 +22,7 @@ Ortak hata biçimi:
 - [Ek süre](#ek-süre)
 - [Muaf tutma](#muaf-tutma)
 - [Özel yorumlar](#özel-yorumlar)
+- [Akran değerlendirmesi](#akran-değerlendirmesi)
 - [Grup ödevleri](#grup-ödevleri)
 - [Teslimler](#teslimler)
 - [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
@@ -643,6 +644,120 @@ Konuşması olan öğrenciler (ada göre):
 ```
 
 - `awaitingReply`: son mesaj öğrenciden (eğitmen henüz cevap vermemiş)
+
+## Akran değerlendirmesi
+
+Canvas "Peer reviews" / Moodle "Workshop" gibi: öğrenciler birbirlerinin teslimlerini değerlendirir (veritabanında `peer_review_settings`, `peer_review_assignments`). **Biçimlendiricidir:** akran puanları nota, ortalamaya ve istatistiklere girmez.
+
+- Yalnızca **bireysel dosya ödevinde** açılabilir (grup ödevi ve quiz `409 NOT_ELIGIBLE`). Akran değerlendirmesi açıkken ödev grup ödevine ya da quize çevrilemez (`PATCH /api/assignments/:id` → `409 PEER_REVIEW_ENABLED`).
+- **Dağıtım:** teslim yapan (derse kayıtlı, ödev atanmış, dosyalı teslimi olan) her öğrenciye `reviewsPerStudent` kadar **başka** öğrencinin **son** teslimi atanır; teslim edenlerin sayısı azsa `teslim eden − 1` ile sınırlanır. Dengelidir: ilk dağıtımda herkes N teslim değerlendirir ve N değerlendirme alır. Sıra (ödev, öğrenci) özetiyle belirlenen sabit bir karışımdır. Teslim tarihi geçtikten sonra ilk erişimde (öğrenci görevleri / alınanlar ya da eğitmen özeti) **otomatik** dağıtılır; eğitmen istediği an `POST .../distribute` ("Dağıt") ile elle de dağıtabilir. Dağıtım artımlıdır: var olan görevler korunur, sonradan teslim edenler yeniden "Dağıt" ile eklenir.
+- Yeni görev alan öğrencilere mevcut `assignment_published` türüyle `"Akran değerlendirmesi: <ödev>"` bildirimi gider (`relatedId`: ödev id'si).
+- **Değerlendirme biçimi:** `useRubric: true` ve ödevin rubriği varsa değerlendirici her ölçüte puan verir (`mode: "rubric"`, `score` ölçüt puanlarının toplamıdır); aksi halde 1–5 tam puan + yorum (`mode: "score"`).
+- **Anonimlik:** `anonymous: true` ise öğrenci ne değerlendirdiği teslimin yazarını ne de kendisini değerlendireni görür (`author`/`reviewer` `null`, yerine `label`: "Teslim 1", "Değerlendirici 1"). Eğitmen adları her zaman görür.
+- **Dosya erişimi:** değerlendiriciye atanan teslim sürümünün dosyası `GET /api/files/submissions/:fileId` ile indirilebilir (derse kayıtlı, ödev yayında ve kendisine atanmış olmalı). Başka teslimler `403`.
+
+**PeerReviewSettings**
+
+```json
+{
+  "assignmentId": 12,
+  "reviewsPerStudent": 2,
+  "anonymous": true,
+  "reviewDueAt": "2026-11-20T20:59:00.000Z",
+  "useRubric": false,
+  "distributedAt": null
+}
+```
+
+### `GET /api/assignments/:id/peer-review/settings` — dersin eğitmeni
+
+Yanıt: `{ "eligible": true, "hasRubric": false, "settings": PeerReviewSettings | null }`
+
+### `PUT /api/assignments/:id/peer-review/settings` — dersin eğitmeni
+
+İstek: `{ "reviewsPerStudent": 1–5, "anonymous": true, "reviewDueAt": "ISO 8601", "useRubric": false }`. Yanıt `201` (açıldı) ya da `200` (güncellendi) `{ "settings": PeerReviewSettings }`.
+
+Hatalar: `400` (`reviewDueAt` teslim tarihinden sonra değil; rubrik yokken `useRubric: true`), `409 NOT_ELIGIBLE`, gönderilmiş değerlendirme varken `useRubric` değişirse `409 REVIEWS_STARTED`.
+
+### `DELETE /api/assignments/:id/peer-review/settings` — dersin eğitmeni
+
+Akran değerlendirmesini kapatır; tüm görevler ve değerlendirmeler silinir. `204`; açık değilse `404`.
+
+### `POST /api/assignments/:id/peer-review/distribute` — dersin eğitmeni
+
+Elle dağıtım. Yanıt: `{ "created": 8, "settings": PeerReviewSettings }` (`created`: eklenen görev sayısı). Hatalar: açık değilse `404`, taslak ödev `409 NOT_PUBLISHED`, `409 NOT_ELIGIBLE`.
+
+### `GET /api/assignments/:id/peer-review/my-tasks` — kayıtlı öğrenci
+
+Kapalıysa `{ "enabled": false, "settings": null, "items": [] }`. Açıksa:
+
+```json
+{
+  "enabled": true,
+  "settings": { "...": "PeerReviewSettings" },
+  "mode": "score",
+  "criteria": [],
+  "canReview": true,
+  "items": [
+    {
+      "id": 31,
+      "submittedAt": null,
+      "score": null,
+      "comment": "",
+      "rubricScores": null,
+      "author": null,
+      "label": "Teslim 1",
+      "submission": {
+        "id": 88, "version": 2, "submittedAt": "2026-11-12T09:00:00.000Z",
+        "file": { "id": 54, "originalName": "rapor.pdf", "sizeBytes": 183245 }
+      }
+    }
+  ]
+}
+```
+
+- `criteria` (rubrik modunda): `[{ "id", "title", "description", "maxPoints" }]`
+- `canReview`: değerlendirme son tarihi geçmediyse `true`
+- Taslak / atanmamış ödev `404`, kayıtsız öğrenci `403`
+
+### `GET /api/assignments/:id/peer-review/received` — kayıtlı öğrenci
+
+Öğrencinin kendi teslimlerine gelen **gönderilmiş** değerlendirmeler: `{ "enabled", "settings", "mode", "criteria", "pending": 1, "items": [{ "id", "submittedAt", "score", "comment", "rubricScores", "reviewer": null | { "id", "fullName" }, "label": "Değerlendirici 1", "submissionVersion": 2 }] }`. `pending`: henüz gönderilmemiş değerlendirme sayısı.
+
+### `GET /api/assignments/:id/peer-review/overview` — dersin eğitmeni
+
+```json
+{
+  "settings": { "...": "PeerReviewSettings" },
+  "mode": "score",
+  "criteria": [],
+  "stats": { "totalTasks": 8, "completedTasks": 5, "completionRate": 63 },
+  "students": [
+    { "student": { "id": 7, "fullName": "Ali Yılmaz" }, "assigned": 2, "completed": 1, "received": 2, "averageReceived": 4.5 }
+  ],
+  "items": [
+    {
+      "id": 31, "submittedAt": "...", "score": 4, "comment": "...", "rubricScores": null,
+      "reviewer": { "id": 7, "fullName": "Ali Yılmaz" },
+      "author": { "id": 9, "fullName": "Ayşe Demir" },
+      "submission": { "id": 88, "version": 2, "submittedAt": "...", "file": { "id": 54, "originalName": "rapor.pdf", "sizeBytes": 183245 } }
+    }
+  ]
+}
+```
+
+Açık değilse `404`.
+
+### `PUT /api/peer-reviews/:id` — görevin değerlendiricisi (öğrenci)
+
+Değerlendirmeyi gönderir ya da günceller (son tarihe kadar). İstek:
+
+- Basit mod: `{ "score": 1–5, "comment": "..." }` (yorum en fazla 2000 karakter, kırpılır)
+- Rubrik modu: `{ "rubricScores": [{ "criterionId": 3, "points": 8, "comment": "" }], "comment": "..." }` — her ölçüt bir kez puanlanmalı, puan ölçütün azami puanını aşamaz
+
+Yanıt `200 { "review": { "id", "submittedAt", "score", "comment", "rubricScores", "author", "submission" } }`.
+
+Hatalar: `400 VALIDATION_ERROR`, başkasının görevi / eğitmen / atanmamış ödev `404`, kayıtsız öğrenci `403`, son tarih geçtiyse `409 REVIEW_CLOSED`.
 
 ## Grup ödevleri
 
@@ -1577,7 +1692,7 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 | POST | `/api/assignments/:id/files` | Dersin eğitmeni | Yönerge dosyası yükleme (`multipart`, `file` alanı) |
 | GET | `/api/files/assignments/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Yönerge dosyasını indirme |
 | GET | `/api/files/materials/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Materyal dosyasını indirme (öğrenci için materyal yayında olmalı) |
-| GET | `/api/files/submissions/:fileId` | Dersin eğitmeni, dosyanın sahibi öğrenci | Teslim dosyasını indirme; başkası `403` |
+| GET | `/api/files/submissions/:fileId` | Dersin eğitmeni, dosyanın sahibi öğrenci, teslimi değerlendirmesi atanmış öğrenci (akran değerlendirmesi) | Teslim dosyasını indirme; başkası `403` |
 | GET | `/api/notifications` | Herkes | Kullanıcının bildirimleri |
 | PATCH | `/api/notifications/:id/read` | Bildirimin sahibi | Okundu işaretle |
 | PATCH | `/api/notifications/read-all` | Herkes | Hepsini okundu işaretle |
