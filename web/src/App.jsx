@@ -18,6 +18,7 @@ import AssignmentDetail from './pages/AssignmentDetail';
 import TeacherGrading from './pages/TeacherGrading';
 import TeacherDashboard from './pages/TeacherDashboard';
 import StudentReport from './pages/StudentReport';
+import Calendar from './pages/Calendar';
 
 /* Global bildirimler (client.js → 'app:toast' olayı; 413/415 hataları dahil) */
 function Toaster() {
@@ -145,6 +146,11 @@ export default function App() {
             <Route path="/courses" element={<Courses />} />
             <Route path="/courses/:id" element={<CourseDetail />} />
             <Route path="/notifications" element={<Notifications />} />
+
+            {/* Öğrenci ve eğitmen */}
+            <Route element={<ProtectedRoute roles={['student', 'instructor']} />}>
+              <Route path="/calendar" element={<Calendar />} />
+            </Route>
 
             {/* Sadece öğrenci */}
             <Route element={<ProtectedRoute roles={['student']} />}>

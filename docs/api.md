@@ -25,6 +25,7 @@ Ortak hata biçimi:
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
 - [Raporlar](#raporlar)
 - [Duyurular](#duyurular)
+- [Takvim ve iCalendar aboneliği](#takvim-ve-icalendar-aboneliği)
 - [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
 - [Dosya yükleme hata kodları (#13)](#dosya-yükleme-hata-kodları-13)
 - [Katmanlar arası fonksiyonlar](#katmanlar-arası-fonksiyonlar)
@@ -1094,6 +1095,81 @@ Ders sayfasında iki kart: hakemli makale önerileri ve alandaki son gelişmeler
 ```
 
 Hatalar: `400 VALIDATION_ERROR`, `401 UNAUTHORIZED`, `403 FORBIDDEN` (kayıtsız öğrenci, başka eğitmen), `404 NOT_FOUND`
+
+## Takvim ve iCalendar aboneliği
+
+Kullanıcının derslerindeki teslim tarihleri. Öğrenci yalnızca kayıtlı olduğu derslerin **yayındaki** ödevlerini görür; ek süre verilmişse olayın zamanı öğrencinin yeni bitiş tarihidir (`effectiveDueAt`). Eğitmen kendi derslerinin tüm ödevlerini (taslaklar dahil) ve zamanlanmış yayın anlarını (`type: "publish"`) görür. Admin bu uçları kullanamaz (`403`).
+
+### `GET /api/calendar?from=&to=` — öğrenci, eğitmen
+
+`from` / `to`: ISO 8601 (saat dilimi ofsetli). Aralık `[from, to)`; ikisi de isteğe bağlıdır (varsayılan: 31 gün öncesi → 62 gün sonrası), en fazla 400 gün. Olaylar `at` alanına göre sıralıdır.
+
+```json
+{
+  "from": "2026-11-30T00:00:00.000Z",
+  "to": "2027-01-11T00:00:00.000Z",
+  "items": [
+    {
+      "id": "due-12",
+      "type": "due",
+      "at": "2026-12-24T20:59:00.000Z",
+      "assignmentId": 12,
+      "courseId": 3,
+      "courseCode": "BM101",
+      "courseName": "Programlamaya Giriş",
+      "title": "Proje raporu",
+      "dueAt": "2026-12-22T20:59:00.000Z",
+      "effectiveDueAt": "2026-12-24T20:59:00.000Z",
+      "isExtended": true,
+      "isPublished": true,
+      "status": "pending",
+      "updatedAt": "2026-12-01T09:00:00.000Z"
+    }
+  ]
+}
+```
+
+- Öğrenci olaylarında `status`: `submitted` (teslim edildi), `late` (geç teslim edildi), `pending` (bekliyor), `overdue` (teslim yok ve süre geçti). `effectiveDueAt` ve `isExtended` yalnızca öğrencide bulunur.
+- Eğitmen olaylarında `type`: `due` (teslim tarihi) ya da `publish` (zamanlanmış yayın, `id: "publish-<ödev>"`); ek alanlar `scheduledPublishAt`, `submittedCount` (teslim eden öğrenci sayısı), `studentCount` (kayıtlı öğrenci sayısı). `status` yoktur.
+
+Hatalar: `400 VALIDATION_ERROR` (geçersiz tarih, `to <= from`, 400 günden uzun aralık), `401 UNAUTHORIZED`, `403 FORBIDDEN`
+
+### `GET /api/calendar/export.ics` — öğrenci, eğitmen
+
+Tek seferlik indirme: `text/calendar; charset=utf-8`, `Content-Disposition: attachment; filename="odev-takvimi.ics"`. İçerik abonelik akışıyla aynıdır (90 gün öncesi → 365 gün sonrası).
+
+### `GET /api/calendar/feed-token` — öğrenci, eğitmen
+
+```json
+{ "active": true, "createdAt": "2026-12-01T10:00:00.000Z", "lastUsedAt": "2026-12-22T06:00:00.000Z" }
+```
+
+### `POST /api/calendar/feed-token` — öğrenci, eğitmen
+
+Gizli abonelik bağlantısını oluşturur ya da yeniler; varsa eski bağlantı hemen geçersiz olur. Veritabanında token'ın yalnızca SHA-256 özeti saklanır (`calendar_feed_tokens`), bu yüzden bağlantı **yalnızca bu yanıtta** döner. `url`, `APP_URL` ile kurulur; arayüz aynı kökten sunuluyorsa `window.location.origin + path` kullanır.
+
+`201`:
+
+```json
+{
+  "url": "https://odev.example.com/api/calendar/feed/3f9c…64 hex….ics",
+  "path": "/api/calendar/feed/3f9c…64 hex….ics",
+  "createdAt": "2026-12-22T10:00:00.000Z"
+}
+```
+
+### `DELETE /api/calendar/feed-token` — öğrenci, eğitmen
+
+Aboneliği kapatır (`204`). Bağlantı artık `404` döner.
+
+### `GET /api/calendar/feed/:token.ics` — kimlik doğrulama yok (token URL'dedir)
+
+Google Takvim / Outlook / Apple Takvim'in "URL ile abone ol" özelliği için. `Authorization` başlığı gerekmez. Token 64 karakter onaltılık (256 bit) değerdir; arama özet üzerinden yapılır, düz token karşılaştırılmaz. Token bilinmiyorsa, kullanıcı pasifse ya da admin ise `404 NOT_FOUND`. İstemci başına (Nginx'in yazdığı `X-Real-IP`) 15 dakikada en fazla 120 istek; aşılırsa `429 TOO_MANY_REQUESTS` ve `Retry-After`.
+
+Yanıt RFC 5545'e uygundur: CRLF satır sonları, 75 baytta satır katlama (UTF-8 karakterleri bölünmez), TEXT alanlarında `\\`, `\;`, `\,`, `\n` kaçışları. Zamanlar UTC (`DTSTART:20261224T205900Z`); takvim adı `X-WR-CALNAME`, saat dilimi ipucu `X-WR-TIMEZONE:Europe/Istanbul`, yenileme önerisi `REFRESH-INTERVAL:PT1H`.
+
+- Her ödev için bir `VEVENT`; `UID` ödev başına sabittir: `assignment-<id>@odev-takip` (zamanlanmış yayın: `publish-<id>@odev-takip`). Ödev güncellenince takvimdeki olay aynı UID ile güncellenir.
+- `SUMMARY`: `Teslim: <başlık> (<ders kodu>)`; eğitmenin taslakları `[Taslak] ` önekiyle ve `STATUS:TENTATIVE`. `DESCRIPTION` ders adını, öğrenci için durumu / ek süreyi, eğitmen için teslim sayısını ve ödev bağlantısını içerir; `URL` aynı bağlantıdır.
 
 ## Dosyalar ve bildirimler (Üye 3)
 
