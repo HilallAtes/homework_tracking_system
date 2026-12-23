@@ -27,6 +27,9 @@ async function getCourseStats(db, courseId, now = new Date()) {
     db.query(
       `SELECT a.id, a.title, a.due_at,
               COUNT(e.student_id)::int AS student_count,
+              (SELECT COUNT(*)::int FROM assignment_excusals x
+                 JOIN enrollments xe ON xe.course_id = a.course_id AND xe.student_id = x.student_id
+                WHERE x.assignment_id = a.id AND is_assigned_to(a.id, x.student_id)) AS excused_count,
               COUNT(l.id)::int AS submitted_count,
               COUNT(l.id) FILTER (WHERE l.is_late)::int AS late_count,
               COUNT(l.grade_id)::int AS graded_count,
@@ -34,6 +37,7 @@ async function getCourseStats(db, courseId, now = new Date()) {
               ROUND(AVG((l.points - l.late_penalty_applied) * 100.0 / a.max_points), 2) AS average_percent
          FROM assignments a
          LEFT JOIN enrollments e ON e.course_id = a.course_id AND is_assigned_to(a.id, e.student_id)
+           AND NOT is_excused(a.id, e.student_id)
          LEFT JOIN LATERAL (
            SELECT s.id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied, g.returned_at
              FROM submissions s
@@ -53,6 +57,7 @@ async function getCourseStats(db, courseId, now = new Date()) {
          JOIN enrollments e ON e.course_id = a.course_id AND is_assigned_to(a.id, e.student_id)
          JOIN users u ON u.id = e.student_id
         WHERE a.course_id = $1 AND a.is_published
+          AND NOT is_excused(a.id, e.student_id)
           AND COALESCE(extension_due_at(a.id, e.student_id), a.due_at) < $2
           AND NOT EXISTS (
             SELECT 1 FROM submissions s
@@ -80,8 +85,9 @@ async function getCourseStats(db, courseId, now = new Date()) {
       dueAt: iso(a.due_at),
       submittedCount: a.submitted_count,
       lateCount: a.late_count,
-      // Ödevin atandığı öğrenci sayısına göre (atama yoksa dersin tüm öğrencileri)
+      // Ödevin atandığı öğrenci sayısına göre (atama yoksa dersin tüm öğrencileri); muaf tutulanlar hariç
       assignedCount: a.student_count,
+      excusedCount: a.excused_count,
       missingCount: a.student_count - a.submitted_count,
       submissionRate: a.student_count === 0 ? 0 : round2(a.submitted_count / a.student_count),
       gradedCount: a.graded_count,
@@ -107,7 +113,7 @@ function csvNumber(n) {
 }
 
 async function buildGradebookCsv(db, courseId) {
-  const [{ rows: assignments }, averages, { rows: grades }] = await Promise.all([
+  const [{ rows: assignments }, averages, { rows: grades }, { rows: excusals }] = await Promise.all([
     db.query(
       'SELECT id, title FROM assignments WHERE course_id = $1 AND is_published ORDER BY due_at ASC, id ASC',
       [courseId],
@@ -130,14 +136,23 @@ async function buildGradebookCsv(db, courseId) {
         WHERE e.course_id = $1`,
       [courseId],
     ),
+    // Muaf tutulan öğrenci–ödev çiftleri: hücreye "Muaf" yazılır
+    db.query(
+      `SELECT x.student_id, x.assignment_id
+         FROM assignment_excusals x JOIN assignments a ON a.id = x.assignment_id
+        WHERE a.course_id = $1`,
+      [courseId],
+    ),
   ]);
 
   const finalByKey = new Map(grades.map((g) => [`${g.student_id}:${g.assignment_id}`, Number(g.final_points)]));
+  const excused = new Set(excusals.map((x) => `${x.student_id}:${x.assignment_id}`));
+  const cell = (key) => (excused.has(key) ? 'Muaf' : csvNumber(finalByKey.get(key)));
   const header = ['Ad Soyad', 'E-posta', ...assignments.map((a) => a.title), 'Ortalama'].map(csvText).join(';');
   const lines = averages.map((s) => [
     csvText(s.fullName),
     csvText(s.email),
-    ...assignments.map((a) => csvNumber(finalByKey.get(`${s.studentId}:${a.id}`))),
+    ...assignments.map((a) => cell(`${s.studentId}:${a.id}`)),
     csvNumber(s.average),
   ].join(';'));
 

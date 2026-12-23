@@ -52,6 +52,7 @@ export const STUDENT_STATUS = {
   late: { label: 'Geç teslim edildi', className: 'bg-amber-100 text-amber-700' },
   pending: { label: 'Bekliyor', className: 'bg-indigo-100 text-indigo-700' },
   overdue: { label: 'Gecikti', className: 'bg-red-100 text-red-700' },
+  excused: { label: 'Muaf', className: 'bg-sky-100 text-sky-700' },
 };
 
 // Izgaradaki olay rozeti rengi ve etiketi

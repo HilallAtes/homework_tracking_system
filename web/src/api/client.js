@@ -127,6 +127,18 @@ export const services = {
   },
   setExtension: (assignmentId, studentId, newDueAt) =>
     data(api.post(`/assignments/${assignmentId}/extensions`, { studentId, newDueAt })),
+  // Muaf tutma (eğitmen): muaf ödev öğrencinin ortalamasına girmez
+  excuseStudent: (assignmentId, studentId, reason = '') =>
+    data(api.put(`/assignments/${assignmentId}/excusals/${studentId}`, { reason })),
+  unexcuseStudent: (assignmentId, studentId) => api.delete(`/assignments/${assignmentId}/excusals/${studentId}`),
+  // Özel yorumlar: öğrenci kendi konuşmasını, eğitmen studentId ile öğrencinin konuşmasını kullanır
+  getPrivateComments: (assignmentId, studentId) =>
+    data(api.get(`/assignments/${assignmentId}/private-comments`, { params: studentId ? { studentId } : {} })),
+  addPrivateComment: (assignmentId, body, studentId) =>
+    data(
+      api.post(`/assignments/${assignmentId}/private-comments`, { body }, { params: studentId ? { studentId } : {} }),
+    ),
+  getPrivateCommentSummary: (assignmentId) => data(api.get(`/assignments/${assignmentId}/private-comments/summary`)),
   getRubric: (assignmentId) => data(api.get(`/assignments/${assignmentId}/rubric`)),
   saveRubric: (assignmentId, criteria) => data(api.put(`/assignments/${assignmentId}/rubric`, { criteria })),
 

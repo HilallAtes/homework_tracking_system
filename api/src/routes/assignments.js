@@ -452,12 +452,14 @@ router.get(
     const { rows } = await pool.query(
       `SELECT u.id AS student_id, u.full_name, u.email,
               e.new_due_at,
+              ex.reason AS excusal_reason, ex.created_at AS excused_at,
               s.id AS submission_id, s.version, s.is_late, s.submitted_at,
               f.id AS file_id, f.original_name, f.size_bytes,
               ${GRADE_COLUMNS}
          FROM enrollments en
          JOIN users u ON u.id = en.student_id
          LEFT JOIN extensions e ON e.assignment_id = $1 AND e.student_id = u.id
+         LEFT JOIN assignment_excusals ex ON ex.assignment_id = $1 AND ex.student_id = u.id
          LEFT JOIN LATERAL (
            SELECT * FROM submissions
             WHERE assignment_id = $1 AND student_id = u.id
@@ -476,6 +478,9 @@ router.get(
       student: { id: r.student_id, fullName: r.full_name, email: r.email },
       status: r.submission_id == null ? 'missing' : r.is_late ? 'late' : 'submitted',
       extension: r.new_due_at ? { newDueAt: iso(r.new_due_at) } : null,
+      // Muaf tutulan öğrenci: ödev ortalamasına girmez
+      excused: r.excused_at != null,
+      excusal: r.excused_at == null ? null : { reason: r.excusal_reason, createdAt: iso(r.excused_at) },
       latestSubmission: r.submission_id == null ? null : submissionFromRow(r),
       grade: withRubricScores(gradeFromRow(r), scores),
     }));
@@ -515,20 +520,27 @@ async function groupSubmissionList(assignment, filter) {
     [assignment.id],
   );
   const groups = await loadGroups(pool, assignment.id);
+  // Muafiyet öğrenci başınadır: grup satırında her üyenin excused bayrağı döner
+  const { rows: excusedRows } = await pool.query(
+    'SELECT student_id FROM assignment_excusals WHERE assignment_id = $1',
+    [assignment.id],
+  );
+  const excusedIds = new Set(excusedRows.map((x) => x.student_id));
   const byId = new Map(rows.map((r) => [r.row_group_id, r]));
   const scores = await loadRubricScores(rows.map((r) => r.grade_id));
   const items = groups.map((g) => {
     const r = byId.get(g.id);
     return {
       student: null,
-      group: { id: g.id, name: g.name, members: g.members },
+      group: { id: g.id, name: g.name, members: g.members.map((m) => ({ ...m, excused: excusedIds.has(m.id) })) },
       status: r.submission_id == null ? 'missing' : r.is_late ? 'late' : 'submitted',
       extension: r.new_due_at ? { newDueAt: iso(r.new_due_at) } : null,
       latestSubmission: r.submission_id == null ? null : submissionFromRow(r),
       grade: withRubricScores(gradeFromRow(r), scores),
     };
   });
-  return { items: applyListFilter(items, filter), ungroupedStudents: await ungroupedStudents(pool, assignment) };
+  const ungrouped = (await ungroupedStudents(pool, assignment)).map((s) => ({ ...s, excused: excusedIds.has(s.id) }));
+  return { items: applyListFilter(items, filter), ungroupedStudents: ungrouped };
 }
 
 const returnGradesSchema = z.object({
