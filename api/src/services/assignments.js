@@ -12,6 +12,8 @@ function formatAssignment(row) {
   return {
     id: row.id,
     courseId: row.course_id,
+    // 'file': dosya teslimi, 'quiz': quiz/test (sorular /api/assignments/:id/quiz)
+    kind: row.kind ?? 'file',
     title: row.title,
     description: row.description,
     dueAt: iso(row.due_at),
@@ -93,6 +95,7 @@ const dateField = z.string().datetime({ offset: true, message: 'Geçerli bir ISO
   .transform((s) => new Date(s));
 
 const fields = {
+  kind: z.enum(['file', 'quiz'], { message: 'kind file veya quiz olmalı' }),
   title: z.string().trim().min(1, 'Başlık boş olamaz').max(200, 'Başlık en fazla 200 karakter olabilir'),
   description: z.string(),
   dueAt: dateField,
@@ -120,6 +123,7 @@ const fields = {
 };
 
 const createAssignmentSchema = z.object({
+  kind: fields.kind.default('file'),
   title: fields.title,
   description: fields.description.default(''),
   dueAt: fields.dueAt,

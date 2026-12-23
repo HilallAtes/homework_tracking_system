@@ -6,6 +6,8 @@ import { bytesToMB, mbToBytes, toLocalInput } from '../lib/format';
 const EXTENSIONS = ['pdf', 'docx', 'zip', 'pptx', 'txt', 'png', 'jpg'];
 
 const fromAssignment = (a, withAssignees = false) => ({
+  // 'file': dosya teslimi, 'quiz': quiz/test (sorular ayrıca Quiz düzenleyicide girilir)
+  kind: a?.kind ?? 'file',
   title: a?.title ?? '',
   description: a?.description ?? '',
   dueAt: toLocalInput(a?.dueAt ?? Date.now() + 7 * 24 * 3600e3),
@@ -32,6 +34,7 @@ const fromAssignment = (a, withAssignees = false) => ({
 export function toPayload(f) {
   const penalty = f.latePolicy === 'penalty';
   return {
+    kind: f.kind ?? 'file',
     title: f.title.trim(),
     description: f.description,
     dueAt: new Date(f.dueAt).toISOString(),
@@ -43,7 +46,7 @@ export function toPayload(f) {
     lateWindowHours: penalty ? Number(f.lateWindowHours) : 0,
     latePenaltyPercent: penalty ? Number(f.latePenaltyPercent) : 0,
     missingCountsAsZero: f.missingCountsAsZero,
-    isGroup: Boolean(f.isGroup),
+    isGroup: f.kind !== 'quiz' && Boolean(f.isGroup),
     // Taslakta: işaretliyse yayın zamanı, değilse null (zamanlamayı kaldırır). Yayındaki ödevde gönderilmez.
     ...(f.isPublished
       ? {}
@@ -94,8 +97,11 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
     e.preventDefault();
     setError('');
     setFieldErrors({});
-    if (f.allowedExtensions.length === 0) return setError('En az bir dosya türü seçin.');
-    if (Number(f.maxSizeMB) <= 0 || Number(f.maxSizeMB) > 50) return setError('Dosya boyutu 0–50 MB arasında olmalı.');
+    if (f.kind !== 'quiz') {
+      if (f.allowedExtensions.length === 0) return setError('En az bir dosya türü seçin.');
+      if (Number(f.maxSizeMB) <= 0 || Number(f.maxSizeMB) > 50)
+        return setError('Dosya boyutu 0–50 MB arasında olmalı.');
+    }
     if (!f.isPublished && f.scheduleEnabled) {
       const at = new Date(f.scheduledPublishAt).getTime();
       if (!(at > Date.now())) return setError('Yayın zamanı gelecekte olmalı.');
@@ -128,6 +134,28 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
       className="grid gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4 md:grid-cols-2"
       data-testid="assignment-form"
     >
+      <div className="md:col-span-2">
+        <label className="label" htmlFor="akind">
+          Tür
+        </label>
+        <select
+          id="akind"
+          className="input md:!w-72"
+          value={f.kind}
+          onChange={set('kind')}
+          disabled={f.isPublished}
+          data-testid="assignment-kind"
+        >
+          <option value="file">Dosya teslimi</option>
+          <option value="quiz">Quiz / Test</option>
+        </select>
+        {f.kind === 'quiz' && (
+          <p className="mt-1 text-xs text-slate-500">
+            Soruları oluşturduktan sonra ödev satırındaki &quot;Quiz&quot; düğmesiyle girersiniz. Soru puanlarının
+            toplamı azami puana eşit olmalı.
+          </p>
+        )}
+      </div>
       <div>
         <label className="label" htmlFor="atitle">
           Başlık
@@ -196,46 +224,50 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
           <FieldError name="maxPoints" />
         </div>
       </div>
-      <div>
-        <label className="label" htmlFor="amax">
-          Maksimum dosya boyutu (MB)
-        </label>
-        <input
-          id="amax"
-          type="number"
-          min="0.1"
-          max="50"
-          step="0.1"
-          required
-          className="input"
-          value={f.maxSizeMB}
-          onChange={set('maxSizeMB')}
-        />
-        <FieldError name="maxFileSizeBytes" />
-      </div>
-      <div className="md:col-span-2">
-        <span className="label">İzin verilen dosya türleri</span>
-        <div className="flex flex-wrap gap-2">
-          {EXTENSIONS.map((ext) => (
-            <label
-              key={ext}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium ${
-                f.allowedExtensions.includes(ext)
-                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
-                  : 'border-slate-300 bg-white text-slate-600'
-              }`}
-            >
-              <input
-                type="checkbox"
-                className="hidden"
-                checked={f.allowedExtensions.includes(ext)}
-                onChange={() => toggleExt(ext)}
-              />
-              .{ext}
+      {f.kind !== 'quiz' && (
+        <>
+          <div>
+            <label className="label" htmlFor="amax">
+              Maksimum dosya boyutu (MB)
             </label>
-          ))}
-        </div>
-      </div>
+            <input
+              id="amax"
+              type="number"
+              min="0.1"
+              max="50"
+              step="0.1"
+              required
+              className="input"
+              value={f.maxSizeMB}
+              onChange={set('maxSizeMB')}
+            />
+            <FieldError name="maxFileSizeBytes" />
+          </div>
+          <div className="md:col-span-2">
+            <span className="label">İzin verilen dosya türleri</span>
+            <div className="flex flex-wrap gap-2">
+              {EXTENSIONS.map((ext) => (
+                <label
+                  key={ext}
+                  className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium ${
+                    f.allowedExtensions.includes(ext)
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-300 bg-white text-slate-600'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={f.allowedExtensions.includes(ext)}
+                    onChange={() => toggleExt(ext)}
+                  />
+                  .{ext}
+                </label>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
       <div>
         <label className="label" htmlFor="apolicy">
           Süre geçince
@@ -286,19 +318,26 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
         <input type="checkbox" checked={f.missingCountsAsZero} onChange={set('missingCountsAsZero')} />
         Teslim edilmeyen ödev ortalamada 0 sayılsın
       </label>
-      <div className="md:col-span-2">
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={f.isGroup} onChange={set('isGroup')} data-testid="assignment-group-toggle" />
-          Grup ödevi
-        </label>
-        {f.isGroup && (
-          <p className="mt-1 text-xs text-slate-500">
-            Grubun herhangi bir üyesi grup adına teslim eder; not grubun tüm üyelerine geçer. Grupları ödev listesindeki
-            &quot;Gruplar&quot; düğmesiyle oluşturun. Teslim alındıktan sonra bu ayar değiştirilemez.
-          </p>
-        )}
-        <FieldError name="isGroup" />
-      </div>
+      {f.kind !== 'quiz' && (
+        <div className="md:col-span-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={f.isGroup}
+              onChange={set('isGroup')}
+              data-testid="assignment-group-toggle"
+            />
+            Grup ödevi
+          </label>
+          {f.isGroup && (
+            <p className="mt-1 text-xs text-slate-500">
+              Grubun herhangi bir üyesi grup adına teslim eder; not grubun tüm üyelerine geçer. Grupları ödev
+              listesindeki &quot;Gruplar&quot; düğmesiyle oluşturun. Teslim alındıktan sonra bu ayar değiştirilemez.
+            </p>
+          )}
+          <FieldError name="isGroup" />
+        </div>
+      )}
 
       {f.assignMode && (
         <div className="space-y-2 md:col-span-2" data-testid="assignment-assignees">

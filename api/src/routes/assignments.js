@@ -45,6 +45,7 @@ const COLUMNS = {
   latePenaltyPercent: 'late_penalty_percent',
   missingCountsAsZero: 'missing_counts_as_zero',
   scheduledPublishAt: 'scheduled_publish_at',
+  kind: 'kind',
   isGroup: 'is_group',
   topicId: 'topic_id',
 };
@@ -114,6 +115,30 @@ router.patch(
     if (issues.length > 0) throw validationError(issues);
     if (changes.topicId !== undefined) await assertTopicInCourse(pool, changes.topicId, current.course_id);
 
+    // Quiz bireysel yapılır; grup ödevi olamaz
+    if ((changes.kind ?? current.kind) === 'quiz' && (changes.isGroup ?? current.is_group)) {
+      throw validationError([{ path: 'isGroup', message: 'Quiz grup ödevi olamaz' }]);
+    }
+    // Tür (dosya/quiz) yalnızca taslakta ve teslim yokken değişir
+    if (changes.kind !== undefined && changes.kind !== current.kind) {
+      if (current.is_published) throw new AppError(409, 'ALREADY_PUBLISHED', 'Yayındaki ödevin türü değiştirilemez');
+      const { rowCount } = await pool.query('SELECT 1 FROM submissions WHERE assignment_id = $1 LIMIT 1', [current.id]);
+      if (rowCount > 0) throw new AppError(409, 'HAS_SUBMISSIONS', 'Teslim alınmış ödevin türü değiştirilemez');
+    }
+    // Yayındaki quizde azami puan soru puanlarının toplamına eşit kalmalı
+    if (current.kind === 'quiz' && current.is_published && changes.maxPoints !== undefined
+      && changes.maxPoints !== current.max_points) {
+      const { rows: [qp] } = await pool.query(
+        'SELECT COUNT(*)::int AS n, COALESCE(SUM(points), 0) AS total FROM quiz_questions WHERE assignment_id = $1',
+        [current.id],
+      );
+      if (qp.n > 0 && cents(qp.total) !== cents(changes.maxPoints)) {
+        throw validationError([{
+          path: 'maxPoints',
+          message: `Yayındaki quizde azami puan soru puanlarının toplamına (${Number(qp.total)}) eşit olmalı`,
+        }]);
+      }
+    }
     // Rubrik varsa azami puan, ölçüt puanlarının toplamından farklı olamaz
     if (changes.maxPoints !== undefined && changes.maxPoints !== current.max_points) {
       const { rows: [r] } = await pool.query(
@@ -216,7 +241,7 @@ router.post(
 );
 
 // Ödevi kopyala: ayarlar ve yönerge dosyaları yeni bir taslak ödeve kopyalanır.
-// Rubrik ve grup ödevi ayarı da kopyalanır; aynı derse kopyalanırsa atanan öğrenciler de.
+// Rubrik, quiz soruları/ayarları ve grup ödevi ayarı da kopyalanır; aynı derse kopyalanırsa atanan öğrenciler de.
 // Teslimler, notlar, ek süreler, gruplar ve zamanlanmış yayın kopyalanmaz.
 router.post(
   '/:id/duplicate',
@@ -266,11 +291,11 @@ router.post(
         `INSERT INTO assignments (
            course_id, title, description, due_at, weight, max_points, allowed_extensions,
            max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
-           is_group
+           is_group, kind
          )
          SELECT $2, $3, description, $4, weight, max_points, allowed_extensions,
                 max_file_size_bytes, late_policy, late_window_hours, late_penalty_percent, missing_counts_as_zero,
-                is_group
+                is_group, kind
            FROM assignments WHERE id = $1
          RETURNING *`,
         [source.id, courseId, title, dueAt],
@@ -290,6 +315,20 @@ router.post(
         `INSERT INTO rubric_criteria (assignment_id, position, title, description, max_points, levels)
          SELECT $2, position, title, description, max_points, levels
            FROM rubric_criteria WHERE assignment_id = $1`,
+        [source.id, row.id],
+      );
+      // Quiz soruları ve ayarları (denemeler kopyalanmaz)
+      await client.query(
+        `INSERT INTO quiz_questions (assignment_id, position, type, prompt, options, correct, points)
+         SELECT $2, position, type, prompt, options, correct, points
+           FROM quiz_questions WHERE assignment_id = $1`,
+        [source.id, row.id],
+      );
+      await client.query(
+        `INSERT INTO quiz_settings
+           (assignment_id, time_limit_minutes, max_attempts, shuffle_questions, show_correct_answers, auto_return)
+         SELECT $2, time_limit_minutes, max_attempts, shuffle_questions, show_correct_answers, auto_return
+           FROM quiz_settings WHERE assignment_id = $1`,
         [source.id, row.id],
       );
       // Atanan öğrenciler yalnızca aynı derse kopyalanırken aktarılır (başka dersin öğrencileri farklıdır)

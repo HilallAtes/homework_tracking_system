@@ -47,6 +47,10 @@ function createSubmissionRouter({
     authenticate,
     requireEnrollment('assignment'),
     async (req, res, next) => {
+      // Quizler dosyayla değil /api/assignments/:id/quiz/attempts ile teslim edilir
+      if (req.assignment.kind === 'quiz') {
+        throw new AppError(409, 'QUIZ_ASSIGNMENT', 'Bu ödev bir quiz; dosya yüklenemez');
+      }
       await checkDeadline(pool, req.assignment.id, req.user.id, now());
       await uploaderGroupId(pool, req.assignment, req.user.id);
       next();

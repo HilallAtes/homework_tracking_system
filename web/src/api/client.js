@@ -15,6 +15,8 @@ export const toast = (type, message) =>
  */
 const CODE_MESSAGES = {
   DEADLINE_PASSED: 'Teslim süresi doldu. Bu ödeve artık dosya yüklenemez.',
+  ATTEMPT_EXPIRED: 'Quiz süresi doldu; cevaplarınız artık kaydedilemez.',
+  MAX_ATTEMPTS: 'Bu quiz için deneme hakkınız doldu.',
   FORBIDDEN: 'Bu işlem için yetkiniz yok.',
   UNAUTHORIZED: 'Oturumunuzun süresi doldu, lütfen tekrar giriş yapın.',
 };
@@ -128,6 +130,25 @@ export const services = {
   getRubric: (assignmentId) => data(api.get(`/assignments/${assignmentId}/rubric`)),
   saveRubric: (assignmentId, criteria) => data(api.put(`/assignments/${assignmentId}/rubric`, { criteria })),
 
+  // Quiz (kind: 'quiz' olan ödev)
+  getQuiz: (assignmentId) => data(api.get(`/assignments/${assignmentId}/quiz`)),
+  // body: { settings?, questions? }
+  saveQuiz: (assignmentId, body) => data(api.put(`/assignments/${assignmentId}/quiz`, body)),
+  startQuizAttempt: (assignmentId) => data(api.post(`/assignments/${assignmentId}/quiz/attempts`)),
+  saveQuizAnswers: (assignmentId, attemptId, answers) =>
+    data(api.put(`/assignments/${assignmentId}/quiz/attempts/${attemptId}`, { answers })),
+  submitQuizAttempt: (assignmentId, attemptId, answers) =>
+    data(api.post(`/assignments/${assignmentId}/quiz/attempts/${attemptId}/submit`, answers ? { answers } : {})),
+  getMyQuizAttempts: (assignmentId) => data(api.get(`/assignments/${assignmentId}/quiz/my-attempts`)),
+  getQuizAttempts: (assignmentId) => data(api.get(`/assignments/${assignmentId}/quiz/attempts`)),
+  // scores: [{ questionId, points }]
+  setQuizManualPoints: (assignmentId, attemptId, scores, { returnNow = false } = {}) =>
+    data(
+      api.put(`/assignments/${assignmentId}/quiz/attempts/${attemptId}/manual-points`, {
+        scores,
+        ...(returnNow ? { returnNow: true } : {}),
+      }),
+    ),
   // Grup ödevleri
   getAssignmentGroups: (assignmentId) => data(api.get(`/assignments/${assignmentId}/groups`)),
   createAssignmentGroup: (assignmentId, payload) => data(api.post(`/assignments/${assignmentId}/groups`, payload)),

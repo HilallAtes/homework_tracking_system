@@ -6,6 +6,7 @@ import ExtensionModal from '../components/ExtensionModal';
 import FeedbackThread from '../components/FeedbackThread';
 import GradeForm from '../components/GradeForm';
 import GradeStatsCard from '../components/GradeStatsCard';
+import QuizAttemptReview from '../components/QuizAttemptReview';
 import SimilarityPanel from '../components/SimilarityPanel';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
@@ -100,6 +101,9 @@ function GradingTable({ assignmentId }) {
   const [openFeedback, setOpenFeedback] = useState(null);
   const [reloads, setReloads] = useState(0);
   const [returning, setReturning] = useState(false);
+  // Quiz: teslim kimliği → deneme (GET /assignments/:id/quiz/attempts)
+  const [quizAttempts, setQuizAttempts] = useState({});
+  const [openQuiz, setOpenQuiz] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -108,6 +112,10 @@ function GradingTable({ assignmentId }) {
         services.getAssignmentSubmissions(assignmentId, filter),
         services.getRubric(assignmentId),
       ]);
+      if (a.kind === 'quiz') {
+        const { items: attempts } = await services.getQuizAttempts(assignmentId);
+        setQuizAttempts(Object.fromEntries(attempts.filter((t) => t.submissionId).map((t) => [t.submissionId, t])));
+      }
       setAssignment(a);
       setRubric(r.criteria);
       setItems(list);
@@ -137,6 +145,7 @@ function GradingTable({ assignmentId }) {
     );
   }
 
+  const isQuiz = assignment.kind === 'quiz';
   const submitted = items.filter((r) => r.latestSubmission).length;
   const graded = items.filter((r) => r.grade).length;
   const drafts = items.filter((r) => r.grade && !r.grade.returnedAt);
@@ -171,7 +180,8 @@ function GradingTable({ assignmentId }) {
             {drafts.length > 0 && ` • ${drafts.length} taslak`}
             {assignment.latePolicy === 'penalty' &&
               ` • geç teslime %${assignment.latePenaltyPercent} ceza (sunucu hesaplar)`}
-            {rubric.length > 0 && ` • rubrikle notlandırılır (${rubric.length} ölçüt)`}
+            {rubric.length > 0 && !isQuiz && ` • rubrikle notlandırılır (${rubric.length} ölçüt)`}
+            {isQuiz && ' • quiz: objektif sorular otomatik puanlanır, açık uçlu soruları siz puanlarsınız'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -263,19 +273,38 @@ function GradingTable({ assignmentId }) {
             {r.latestSubmission ? (
               <div className="flex flex-wrap items-start justify-between gap-3 border-t border-slate-100 pt-3">
                 <div className="min-w-0 text-sm">
-                  <button
-                    type="button"
-                    className="inline-flex max-w-full items-center gap-1 text-indigo-600 hover:underline"
-                    onClick={() =>
-                      services
-                        .downloadSubmissionFile(r.latestSubmission.file.id, r.latestSubmission.file.originalName)
-                        .catch((e) => toast('error', getErrorMessage(e)))
-                    }
-                    disabled={!r.latestSubmission.file}
-                  >
-                    <Download className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{r.latestSubmission.file?.originalName || 'dosya yok'}</span>
-                  </button>
+                  {isQuiz ? (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-indigo-600 hover:underline"
+                      onClick={() => setOpenQuiz(openQuiz === r.latestSubmission.id ? null : r.latestSubmission.id)}
+                      data-testid="open-quiz-attempt"
+                    >
+                      {openQuiz === r.latestSubmission.id ? (
+                        <ChevronUp className="h-4 w-4" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" />
+                      )}
+                      Quiz cevapları
+                      {quizAttempts[r.latestSubmission.id]?.needsReview && (
+                        <span className="badge bg-amber-100 text-amber-700">İnceleme bekliyor</span>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="inline-flex max-w-full items-center gap-1 text-indigo-600 hover:underline"
+                      onClick={() =>
+                        services
+                          .downloadSubmissionFile(r.latestSubmission.file.id, r.latestSubmission.file.originalName)
+                          .catch((e) => toast('error', getErrorMessage(e)))
+                      }
+                      disabled={!r.latestSubmission.file}
+                    >
+                      <Download className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{r.latestSubmission.file?.originalName || 'dosya yok'}</span>
+                    </button>
+                  )}
                   <p className="text-xs text-slate-500">
                     Sürüm {r.latestSubmission.version} • {fmtDate(r.latestSubmission.submittedAt)}
                     {r.latestSubmission.submittedBy && ` • Yükleyen: ${r.latestSubmission.submittedBy.fullName}`}
@@ -319,18 +348,29 @@ function GradingTable({ assignmentId }) {
                     </div>
                   )}
                 </div>
-                <GradeForm
-                  initialPoints={r.grade?.points}
-                  maxPoints={assignment.maxPoints}
-                  rubric={rubric}
-                  initialRubricScores={r.grade?.rubricScores}
-                  returned={Boolean(r.grade?.returnedAt)}
-                  onSave={async (points, rubricScores, opts) => {
-                    const res = await services.gradeSubmission(r.latestSubmission.id, points, rubricScores, opts);
-                    await load();
-                    return res;
-                  }}
-                />
+                {!isQuiz && (
+                  <GradeForm
+                    initialPoints={r.grade?.points}
+                    maxPoints={assignment.maxPoints}
+                    rubric={rubric}
+                    initialRubricScores={r.grade?.rubricScores}
+                    returned={Boolean(r.grade?.returnedAt)}
+                    onSave={async (points, rubricScores, opts) => {
+                      const res = await services.gradeSubmission(r.latestSubmission.id, points, rubricScores, opts);
+                      await load();
+                      return res;
+                    }}
+                  />
+                )}
+                {isQuiz && openQuiz === r.latestSubmission.id && quizAttempts[r.latestSubmission.id] && (
+                  <div className="w-full">
+                    <QuizAttemptReview
+                      assignmentId={assignment.id}
+                      attempt={quizAttempts[r.latestSubmission.id]}
+                      onSaved={load}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
               <p className="border-t border-slate-100 pt-3 text-sm text-slate-500">Teslim yok.</p>
