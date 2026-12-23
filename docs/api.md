@@ -20,12 +20,14 @@ Ortak hata biçimi:
 - [Dersler](#dersler)
 - [Ödevler](#ödevler)
 - [Ek süre](#ek-süre)
+- [Grup ödevleri](#grup-ödevleri)
 - [Teslimler](#teslimler)
 - [Rubrik (dereceli puanlama anahtarı)](#rubrik-dereceli-puanlama-anahtarı)
 - [Quiz (test)](#quiz-test)
 - [Notlar ve geri bildirim](#notlar-ve-geri-bildirim)
 - [Raporlar](#raporlar)
 - [Duyurular](#duyurular)
+- [Materyaller ve konular](#materyaller-ve-konular)
 - [Takvim ve iCalendar aboneliği](#takvim-ve-icalendar-aboneliği)
 - [Dosyalar ve bildirimler (Üye 3)](#dosyalar-ve-bildirimler-üye-3)
 - [Dosya yükleme hata kodları (#13)](#dosya-yükleme-hata-kodları-13)
@@ -101,11 +103,13 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
   "lateWindowHours": 24,
   "latePenaltyPercent": 10,
   "missingCountsAsZero": true,
+  "isGroup": false,
   "isPublished": true,
   "publishedAt": "2026-10-25T08:00:00.000Z",
   "scheduledPublishAt": null,
   "assigneeIds": null,
   "assignedTo": { "type": "all", "count": null },
+  "topicId": null,
   "createdAt": "2026-10-24T15:00:00.000Z",
   "updatedAt": "2026-10-25T08:00:00.000Z"
 }
@@ -127,7 +131,9 @@ Aşağıdaki biçimler uçlarda tekrar tekrar kullanılır.
 | `missingCountsAsZero` | `true` ise notlanmamış/teslim edilmemiş ödev ortalamada 0 sayılır, `false` ise ortalamaya girmez |
 | `scheduledPublishAt` | Zamanlanmış yayın (isteğe bağlı, varsayılan `null`). Yalnızca taslakta verilebilir; gelecekte ve `dueAt`'ten önce olmalı. `null` zamanlamayı kaldırır. Ödev yayına alınınca (elle ya da işle) `null` olur. **Yalnızca eğitmene döner**; öğrenciye dönen nesnede bu alan yoktur |
 | `assigneeIds` | Ödevin atandığı öğrenciler (isteğe bağlı, varsayılan `null`). `null` ya da `[]`: dersin tüm öğrencileri. Her kimlik derse kayıtlı bir öğrenci olmalıdır (değilse `400`, `path: "assigneeIds"`); tekrarlar tekilleştirilir, en fazla 1000. Yanıtta artan sıralı liste ya da `null`. **Yalnızca eğitmene döner** |
+| `isGroup` | Grup ödevi (isteğe bağlı, varsayılan `false`). `true` ise teslim ve not gruba aittir; bkz. [Grup ödevleri](#grup-ödevleri). Teslim almış ödevde değiştirilemez (`409 HAS_SUBMISSIONS`); `false` yapılınca gruplar silinir. Kopyalamada ayar kopyalanır, gruplar kopyalanmaz |
 | `assignedTo` | Yalnızca yanıtta, yalnızca eğitmene: `{ "type": "all", "count": null }` ya da `{ "type": "students", "count": 3 }` |
+| `topicId` | Ödevin gruplandığı ders konusu ([Materyaller ve konular](#materyaller-ve-konular)); isteğe bağlı, varsayılan `null`. Aynı dersin konusu olmalı (değilse `400`, `path: "topicId"`). Konu silinince `null` olur. Kopyalamada aktarılmaz |
 
 #### Atanan öğrenciler
 
@@ -213,6 +219,12 @@ Tüm hatalar `AppError(status, code, message)` ile fırlatılır ve `errorHandle
 | 409 | `ATTEMPT_EXPIRED` | Quiz denemesinin süresi doldu (cevap kaydedilemez) |
 | 409 | `NOT_SUBMITTED` | Gönderilmemiş quiz denemesi puanlanamaz |
 | 409 | `CANNOT_MODIFY_SELF` | Admin kendi rolünü değiştiremez / kendini pasifleştiremez |
+| 409 | `NO_GROUP` | Grup ödevinde öğrenci henüz bir gruba eklenmemiş; teslim yapamaz |
+| 409 | `NOT_GROUP_ASSIGNMENT` | Grup işlemi bireysel ödevde denendi |
+| 409 | `ALREADY_IN_GROUP` | Öğrenci bu ödevde zaten başka bir grupta |
+| 409 | `GROUP_NAME_TAKEN` | Ödevde aynı adda grup var |
+| 409 | `GROUP_HAS_SUBMISSIONS` | Teslim yapmış grup silinemez / gruplar yeniden dağıtılamaz |
+| 409 | `NO_UNGROUPED_STUDENTS` | Rastgele grup oluşturmak için grupsuz öğrenci yok |
 | 409 | `CONFLICT` | Diğer çakışmalar (eşzamanlı istek vb.) |
 | 400 / 413 / 415 | `FILE_*`, `EMPTY_FILE`, ... | Dosya yükleme hataları — [aşağıdaki tablo](#dosya-yükleme-hata-kodları-13) |
 | 500 | `INTERNAL_ERROR` | Beklenmeyen hata; ayrıntı yanıtta değil sunucu loglarında |
@@ -558,6 +570,59 @@ Yanıt `201` (yeni) veya `200` (güncellendi):
 
 Hatalar: `400 VALIDATION_ERROR` (öğrenci derse kayıtlı değil dahil), `403 FORBIDDEN`, `404 NOT_FOUND`
 
+## Grup ödevleri
+
+`isGroup: true` olan ödevde eğitmen öğrencileri adlandırılmış gruplara ayırır (veritabanında `assignment_groups`, `assignment_group_members`). Bir öğrenci bir ödevde en fazla bir gruptadır; üyeler derse kayıtlı ve ödevin atandığı öğrenciler olmalıdır.
+
+- **Teslim:** grubun herhangi bir üyesi grup adına yükler (`submissions.group_id`, yükleyen `student_id`'de). Sürümler grup başına numaralanır. Grubu olmayan öğrenci yükleyemez (`409 NO_GROUP`, dosya okunmadan). Üyelerin hepsi grubun tüm sürümlerini `my-submissions`'ta görür ve dosyalarını indirebilir; her sürümde `submittedBy: { id, fullName }` döner.
+- **Süre ve ek süre:** grubun bitiş tarihi ortaktır: ödevin `dueAt`'i ya da üyelere verilmiş ek sürelerin **en geç** olanı (SQL: `extension_due_at(assignment_id, student_id)`). Bir üyeye ek süre vermek tüm grubu kapsar; üye gruptan çıkarılırsa ek süresi gruptan da çıkar.
+- **Not:** eğitmen grubun son sürümüne bir kez not girer; not grubun **her üyesi** için geçerlidir (ortalama görünümü, `my-average`, ders istatistikleri, not istatistikleri, not çizelgesi CSV'si). Not geri verildiğinde (`returnNow`, `POST /api/submissions/:id/return`, `return-grades`) tüm üyelere `grade_posted` bildirimi gider; geri bildirime her üye erişir.
+- **Sahiplik:** teslim, grubun **şimdiki** üyelerine aittir (SQL: `is_submission_of(submission.student_id, submission.group_id, student_id)`). Gruptan çıkarılan öğrenci grubun teslimini ve notunu artık görmez; başka gruba taşınırsa yeni grubunun teslimi onundur.
+- **Raporlar / hatırlatma:** teslim eden grubun üyeleri teslim etmiş sayılır (eksik teslim listesi, hatırlatmalar, takvimdeki `submittedCount`).
+- **Benzerlik:** grupların son teslimleri birbiriyle karşılaştırılır; her kayıtta `student` yükleyen üye, `group: { id, name, memberNames }` grubun bilgisidir.
+
+### `GET /api/assignments/:id/groups` — dersin eğitmeni
+
+```json
+{
+  "isGroup": true,
+  "groups": [
+    { "id": 3, "name": "Grup 1", "members": [{ "id": 7, "fullName": "Ali Yılmaz", "email": "ali@ornek.edu.tr" }], "submissionCount": 2 }
+  ],
+  "ungroupedStudents": [{ "id": 9, "fullName": "Can Demir", "email": "can@ornek.edu.tr" }]
+}
+```
+
+`ungroupedStudents`: ödevin atandığı ama hiçbir grupta olmayan öğrenciler.
+
+### `POST /api/assignments/:id/groups` — dersin eğitmeni
+
+İstek: `{ "name": "Kırmızı", "memberIds": [7, 8] }` (`name` 1–100 karakter, ödevde tekil; `memberIds` isteğe bağlı). Yanıt `201`: `{ "group": Group }`.
+
+Hatalar: `400 VALIDATION_ERROR` (kayıtsız/atanmamış öğrenci), `403 FORBIDDEN`, `404 NOT_FOUND`, `409 NOT_GROUP_ASSIGNMENT`, `409 ALREADY_IN_GROUP`, `409 GROUP_NAME_TAKEN`
+
+### `PATCH /api/assignments/:id/groups/:groupId` — dersin eğitmeni
+
+İstek: `{ "name"?: "Mavi", "memberIds"?: [7, 9] }`. `memberIds` gönderilirse üye listesi tamamen değişir. Yanıt `200`: `{ "group": Group }`. Hatalar POST ile aynı.
+
+### `DELETE /api/assignments/:id/groups/:groupId` — dersin eğitmeni
+
+Yanıt `204`. Teslim yapmış grup silinemez: `409 GROUP_HAS_SUBMISSIONS`.
+
+### `POST /api/assignments/:id/groups/random` — dersin eğitmeni
+
+"Rastgele N kişilik gruplar oluştur". İstek: `{ "size": 3, "replace": false }` (`size` 2–50). Grupsuz öğrenciler karıştırılıp `⌈n/size⌉` gruba dağıtılır; boyutlar en fazla 1 farklıdır (7 öğrenci, 3 kişilik → 3, 2, 2). Adlar `Grup 1`, `Grup 2`… (mevcut adlarla çakışmayan ilk numaralar). `replace: true` mevcut tüm grupları silip herkesi yeniden dağıtır (teslim yapmış grup varsa `409 GROUP_HAS_SUBMISSIONS`).
+
+Yanıt `201`: `{ "createdCount": 2, "isGroup": true, "groups": [...], "ungroupedStudents": [] }`. Grupsuz öğrenci yoksa `409 NO_UNGROUPED_STUDENTS`.
+
+### `GET /api/assignments/:id/my-group` — derse kayıtlı öğrenci
+
+```json
+{ "isGroup": true, "group": { "id": 3, "name": "Grup 1", "members": [{ "id": 7, "fullName": "Ali Yılmaz" }] } }
+```
+
+Grup ödevi değilse ya da öğrenci grupta değilse `group: null`.
+
 ## Teslimler
 
 ### `POST /api/assignments/:id/submissions` — derse kayıtlı öğrenci (Üye 3)
@@ -579,7 +644,9 @@ Yanıt `201`:
 }
 ```
 
-Hatalar: `403 FORBIDDEN`, `403 DEADLINE_PASSED`, `404 NOT_FOUND`, ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
+Grup ödevinde yanıtta ayrıca `groupId` döner ve sürüm grup başına numaralanır.
+
+Hatalar: `403 FORBIDDEN`, `403 DEADLINE_PASSED`, `404 NOT_FOUND`, `409 NO_GROUP` (grup ödevinde öğrenci grupta değil), ayrıca [dosya yükleme hata kodları](#dosya-yükleme-hata-kodları-13)
 
 ### `GET /api/assignments/:id/submissions` — dersin eğitmeni
 
@@ -610,11 +677,13 @@ Dersteki **her öğrenci** için bir satır döner (teslim etmeyenler dahil); no
 
 Sorgu parametresi `?filter=ungraded|draft|late|all` (varsayılan `all`). `draft`: notlanmış ama henüz geri verilmemiş (`grade.returnedAt = null`) öğrenciler. Bu liste eğitmen içindir; taslak notlar da döner.
 
+**Grup ödevinde** satırlar grup başınadır: `student: null`, `group: { id, name, members: [{ id, fullName, email }] }`, `latestSubmission.submittedBy: { id, fullName }`, `extension` grubun ortak ek süresidir. Yanıtta ayrıca `ungroupedStudents` (grupsuz, teslim yapamayan öğrenciler) döner.
+
 Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 ### `GET /api/assignments/:id/my-submissions` — derse kayıtlı öğrenci
 
-Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce. Not yalnızca notu **geri verilmiş** sürümde dolu gelir; taslak not `null` döner (taslağın varlığı da belli edilmez). Arayüz son sürümde "Not henüz geri verilmedi" gösterir.
+Öğrencinin bu ödevdeki tüm sürümleri, en yeni önce (grup ödevinde grubun tüm sürümleri; her sürümde `submittedBy: { id, fullName }`). Not yalnızca notu **geri verilmiş** sürümde dolu gelir; taslak not `null` döner (taslağın varlığı da belli edilmez). Arayüz son sürümde "Not henüz geri verilmedi" gösterir.
 
 ```json
 {
@@ -830,7 +899,7 @@ Yanıt `200`: `{ "attempt": ..., "grade": Grade }`
 
 Hatalar: `400 VALIDATION_ERROR` (`path: "scores.0"`), `403`, `404`, `409 NOT_SUBMITTED`, `409 NOT_LATEST_VERSION`
 
-Veritabanı: `assignments.kind`, `quiz_settings`, `quiz_questions`, `quiz_attempts` (ödev silinince silinir), migration `1797700700000_quizzes.sql`.
+Veritabanı: `assignments.kind`, `quiz_settings`, `quiz_questions`, `quiz_attempts` (ödev silinince silinir), migration `1797700900000_quizzes.sql`.
 
 ## Notlar ve geri bildirim
 
@@ -1173,6 +1242,112 @@ Hatalar: `400 VALIDATION_ERROR`, `403 FORBIDDEN`, `404 NOT_FOUND`
 
 Hatalar: `403 FORBIDDEN`, `404 NOT_FOUND` (yorum yoksa ya da başka duyuruya aitse)
 
+## Materyaller ve konular
+
+Ders sayfasındaki "Materyaller" bölümü (Classroom'daki "Sınıf çalışmaları → Materyal", Moodle'ın haftalık bölümleri gibi). Eğitmen dersi **konulara** ("1. Hafta: Giriş") böler, konulara başlık, açıklama, dış bağlantılar ve dosyalardan oluşan **materyaller** ekler. Ödevler de `topicId` ile bir konuya bağlanabilir. Dersin eğitmeni her şeyi, derse kayıtlı öğrenciler yalnızca **yayındaki** materyalleri görür; admin ve derse kayıtsız kullanıcılar `403 FORBIDDEN` alır. Öğrenci taslak materyale erişmeye çalışırsa `404 NOT_FOUND`.
+
+Materyal ilk kez yayınlandığında (oluştururken `isPublished: true` ya da sonradan `PATCH`) derse kayıtlı öğrencilere `material_posted` bildirimi gider (başlık: `Yeni materyal (CEN317): <başlık>`, `relatedId`: ders id'si; arayüz `/courses/:id#materyaller`'e gider). Yayından kaldırıp yeniden yayınlamak tekrar bildirim göndermez.
+
+**Görüldü takibi:** Öğrenci `GET /api/materials/:id` ile materyali açtığında ya da materyal dosyasını indirdiğinde `material_views` tablosuna yazılır (öğrenci başına bir satır; ilk ve son açılış). Eğitmen listede `viewCount` / `studentCount` görür ("12/30 öğrenci açtı"); yalnızca derse hâlâ kayıtlı öğrenciler sayılır.
+
+**Topic**
+
+```json
+{ "id": 3, "courseId": 7, "title": "1. Hafta: Giriş", "position": 0, "createdAt": "2026-12-01T10:00:00.000Z" }
+```
+
+**Material**
+
+```json
+{
+  "id": 10,
+  "courseId": 7,
+  "topicId": 3,
+  "title": "Giriş slaytları",
+  "description": "Derse gelmeden okuyun",
+  "links": ["https://example.com/video"],
+  "position": 0,
+  "isPublished": true,
+  "publishedAt": "2026-12-10T10:00:00.000Z",
+  "author": { "id": 2, "fullName": "Dr. Ayşe Demir" },
+  "files": [{ "id": 5, "originalName": "hafta1.pdf", "sizeBytes": 20480 }],
+  "createdAt": "2026-12-10T09:00:00.000Z",
+  "updatedAt": "2026-12-10T10:00:00.000Z",
+  "viewCount": 12,
+  "studentCount": 30
+}
+```
+
+| Alan | Kural |
+|---|---|
+| `title` | Boş olamaz, en fazla 200 karakter (konu başlığı da aynı) |
+| `description` | İsteğe bağlı, en fazla 10000 karakter |
+| `links` | En fazla 20 adres; her biri `http://` veya `https://` ile başlayan geçerli URL (`javascript:`, `ftp:` vb. `400`) |
+| `topicId` | `null` (konusuz) ya da aynı dersin konusu |
+| `position` | Konu içindeki sıra (0'dan). `PATCH` ile verilirse materyal o sıraya taşınır, grup yeniden numaralanır |
+| `viewCount`, `studentCount` | **Yalnızca eğitmene** döner |
+| `viewedAt` | **Yalnızca öğrenciye** döner: ilk açılış zamanı ya da `null` |
+
+Materyal dosyaları: `pdf`, `pptx`, `ppt`, `docx`, `doc`, `xlsx`, `xls`, `zip`, `png`, `jpg`, `jpeg`, `txt`, `md`, `csv`; en fazla 25 MB. İçerik imzası uzantıyla uyuşmalı ([hata kodları](#dosya-yükleme-hata-kodları-13)).
+
+### `GET /api/courses/:id/topics` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "items": [Topic] }` (`position`, sonra `id` sırasıyla)
+
+### `POST /api/courses/:id/topics` — dersin eğitmeni
+
+İstek: `{ "title": "1. Hafta: Giriş" }`. Yeni konu en sona eklenir. Yanıt `201`: `{ "topic": Topic }`
+
+### `PATCH /api/topics/:id` — dersin eğitmeni
+
+İstek: `{ "title"?: "...", "position"?: 0 }`. `position` verilirse konu o sıraya taşınır (sondan büyükse sona), dersin konuları 0'dan yeniden numaralanır. Yanıt `200`: `{ "topic": Topic }`
+
+### `DELETE /api/topics/:id` — dersin eğitmeni
+
+Konu silinir; içindeki materyaller ve ödevler konusuz kalır (`topicId: null`). Yanıt `204`
+
+### `GET /api/courses/:id/materials` — dersin eğitmeni, kayıtlı öğrenci
+
+Yanıt `200`: `{ "items": [Material] }` — öğrenciye yalnızca yayındakiler. Sıra: `position`, `id` (arayüz `topicId`'ye göre gruplar).
+
+### `POST /api/courses/:id/materials` — dersin eğitmeni
+
+İstek: `{ "title": "...", "description"?: "", "links"?: [], "topicId"?: null, "isPublished"?: false }`. Materyal konusunun sonuna eklenir. Dosyalar ayrıca yüklenir. Yanıt `201`: `{ "material": Material }`
+
+### `GET /api/materials/:id` — dersin eğitmeni, kayıtlı öğrenci
+
+Öğrenci için materyali "görüldü" olarak işaretler. Yanıt `200`: `{ "material": Material }`
+
+### `PATCH /api/materials/:id` — dersin eğitmeni
+
+İstek: `title`, `description`, `links`, `topicId`, `isPublished`, `position` alanlarından herhangileri. Konusu değişen materyal (`position` verilmediyse) yeni konusunun sonuna gider. Yanıt `200`: `{ "material": Material }`
+
+### `DELETE /api/materials/:id` — dersin eğitmeni
+
+Materyal ve dosyaları (diskten de) silinir. Yanıt `204`
+
+### `GET /api/materials/:id/views` — dersin eğitmeni
+
+Derse kayıtlı tüm öğrenciler; açanlar önce. Yanıt `200`:
+
+```json
+{ "items": [{ "student": { "id": 5, "fullName": "Ali Kaya", "email": "ali@ogr.edu.tr" }, "viewedAt": "2026-12-11T10:00:00.000Z", "lastViewedAt": "2026-12-12T09:00:00.000Z" }] }
+```
+
+Açmayan öğrencide `viewedAt` ve `lastViewedAt` `null`.
+
+### `POST /api/materials/:id/files` — dersin eğitmeni
+
+`multipart/form-data`, `file` alanı, tek dosya. Yanıt `201`: `{ "file": { "id": 5, "originalName": "hafta1.pdf", "sizeBytes": 20480 } }`
+
+### `DELETE /api/materials/:id/files/:fileId` — dersin eğitmeni
+
+Dosya satırı ve diskteki dosya silinir. Yanıt `204`; dosya bu materyalin değilse `404`.
+
+### `GET /api/files/materials/:fileId` — dersin eğitmeni, kayıtlı öğrenci
+
+Dosyayı orijinal adıyla indirir. Öğrenci için materyal yayında olmalı (değilse `404`); indirme materyali "görüldü" sayar. Başka eğitmen ve kayıtsız öğrenci `403`.
+
 ## Ders kaynakları ve güncel gelişmeler
 
 Ders sayfasında iki kart: hakemli makale önerileri ve alandaki son gelişmeler. Veri sunucu tarafında ücretsiz, anahtar gerektirmeyen kaynaklardan çekilir; tarayıcı dış sitelere istek atmaz (CSP `connect-src 'self'` korunur).
@@ -1322,6 +1497,7 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 |---|---|---|---|
 | POST | `/api/assignments/:id/files` | Dersin eğitmeni | Yönerge dosyası yükleme (`multipart`, `file` alanı) |
 | GET | `/api/files/assignments/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Yönerge dosyasını indirme |
+| GET | `/api/files/materials/:fileId` | Dersin eğitmeni, kayıtlı öğrenci | Materyal dosyasını indirme (öğrenci için materyal yayında olmalı) |
 | GET | `/api/files/submissions/:fileId` | Dersin eğitmeni, dosyanın sahibi öğrenci | Teslim dosyasını indirme; başkası `403` |
 | GET | `/api/notifications` | Herkes | Kullanıcının bildirimleri |
 | PATCH | `/api/notifications/:id/read` | Bildirimin sahibi | Okundu işaretle |
@@ -1345,8 +1521,8 @@ Bu uçların ayrıntısını Üye 3 netleştirir; yetki kontrolünde aynı `auth
 }
 ```
 
-- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`
-- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider). Arayüz bildirime tıklanınca buna göre yönlendirir.
+- `kind` ∈ `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`
+- `relatedId`: `assignment_published` ve `deadline_reminder` için ödev id'si, `grade_posted` için teslim id'si, `announcement` için ders id'si (arayüz `/courses/:id#duyurular`'a gider), `material_posted` için ders id'si (arayüz `/courses/:id#materyaller`'e gider). Arayüz bildirime tıklanınca buna göre yönlendirir.
 
 `GET /api/notifications?unread=true&page=1&pageSize=20` — en yeni önce, sayfalı. `unread=true` yalnızca okunmamışları döner. Zil rozetindeki sayı için her yanıtta `unreadCount` gelir:
 
@@ -1381,6 +1557,7 @@ Doğrulanan dosya `createFileStore().save(kind, req.file)` ile `storage/tmp/`'de
 storage/tmp/<uuid>           doğrulama bekleyen geçici dosya
 storage/submissions/<uuid>   öğrenci teslimleri  → submission_files
 storage/assignments/<uuid>   yönerge dosyaları   → assignment_files
+storage/materials/<uuid>     materyal dosyaları  → material_files
 ```
 
 `save()` dönüşü, dosya tablolarına yazılacak alanlar:
@@ -1418,27 +1595,28 @@ Bu imzalar katmanların birbirine söz verdiği noktalardır; değişecekse önc
 
 `api/src/services/deadline.js`
 
-- Teslim kabul edilebiliyorsa `{ allowed: true, isLate: boolean, dueAt: Date }` döner. `dueAt`, ek süre varsa onun bitiş tarihidir.
+- Teslim kabul edilebiliyorsa `{ allowed: true, isLate: boolean, dueAt: Date }` döner. `dueAt`, ek süre varsa onun bitiş tarihidir (grup ödevinde grubun üyelerine verilmiş ek sürelerin en geç olanı).
 - Süre (ve `penalty` politikasında geç teslim penceresi) dolmuşsa `AppError(403, 'DEADLINE_PASSED', 'Teslim süresi doldu')` fırlatır.
 - Ödev yoksa ya da yayında değilse `AppError(404, 'NOT_FOUND', ...)` fırlatır.
 - Yalnızca sunucu saatine bakar; `now` parametresi sadece testlerde saati sabitlemek içindir, uçlardan istemci saati geçirilmez.
 - Yükleme hattı tarafından iki kez çağrılır: istek geldiğinde (dosya okunmadan) ve kayıt yazılmadan hemen önce.
 
-### `createSubmission(tx, { assignmentId, studentId, isLate })` — Üye 2 → Üye 3
+### `createSubmission(tx, { assignmentId, studentId, isLate, groupId = null })` — Üye 2 → Üye 3
 
 `api/src/services/submissions.js`
 
 - `tx` çağıran tarafın açtığı transaction'daki client'tır; fonksiyon `BEGIN` / `COMMIT` / `ROLLBACK` yapmaz. Üye 3 dosya satırını (`submission_files`) aynı transaction'da ekler, hata olursa geri alır ve diskteki dosyayı siler.
 - Yeni sürüm numarasını `MAX(version) + 1` ile alır (aynı öğrencinin eşzamanlı iki yüklemesi kilitle sıraya sokulur) ve `submissions` satırını ekler.
-- Döner: `{ id, version, isLate, submittedAt }`.
+- `groupId` verilirse (grup ödevi) teslim gruba yazılır; sürüm grup başına numaralanır ve kilit grup başınadır.
+- Döner: `{ id, version, isLate, submittedAt, groupId }`.
 
 ### `notify(userIds, kind, title, relatedId)` — Üye 3 → Üye 2
 
 `api/src/notifications/notify.js`
 
 - `userIds`: alıcı kullanıcı id dizisi (boş dizi geçerli, hiçbir şey yapmaz)
-- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`
-- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`)
+- `kind`: `assignment_published`, `grade_posted`, `deadline_reminder`, `announcement`, `material_posted`
+- `relatedId`: ilgili ödev id'si (`assignment_published`, `deadline_reminder`), teslim id'si (`grade_posted`) ya da ders id'si (`announcement`, `material_posted`)
 - Asla hata fırlatmaz; bildirim başarısız olsa da ana işlem geri alınmaz. Üye 2 bu fonksiyonu kendi transaction'ı **commit edildikten sonra** çağırır.
 
 ### Middleware ve yardımcılar — Üye 2 → Üye 3

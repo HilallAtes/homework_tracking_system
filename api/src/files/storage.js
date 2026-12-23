@@ -8,7 +8,8 @@ const { pipeline } = require('stream/promises');
 //   storage/tmp/<uuid>          multer'ın yazdığı, henüz doğrulanmış/kaydedilmemiş dosya
 //   storage/submissions/<uuid>  öğrenci teslimleri (submission_files)
 //   storage/assignments/<uuid>  eğitmenin yönerge dosyaları (assignment_files)
-const KINDS = ['submissions', 'assignments'];
+//   storage/materials/<uuid>    ders materyali dosyaları (material_files)
+const KINDS = ['submissions', 'assignments', 'materials'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 async function sha256Of(filePath) {

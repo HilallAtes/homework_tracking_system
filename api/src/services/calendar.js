@@ -62,8 +62,15 @@ async function studentEvents(db, studentId, from, to, now) {
 async function instructorEvents(db, instructorId, from, to) {
   const { rows } = await db.query(
     `SELECT a.*, c.code AS course_code, c.name AS course_name,
-            (SELECT COUNT(DISTINCT s.student_id)::int FROM submissions s
-              WHERE s.assignment_id = a.id) AS submitted_count,
+            -- Grup ödevinde teslim eden grupların üyeleri sayılır
+            CASE WHEN a.is_group THEN
+              (SELECT COUNT(DISTINCT m.student_id)::int FROM assignment_group_members m
+                WHERE m.assignment_id = a.id
+                  AND EXISTS (SELECT 1 FROM submissions s WHERE s.group_id = m.group_id))
+            ELSE
+              (SELECT COUNT(DISTINCT s.student_id)::int FROM submissions s
+                WHERE s.assignment_id = a.id)
+            END AS submitted_count,
             (SELECT COUNT(*)::int FROM enrollments en WHERE en.course_id = a.course_id) AS student_count
        FROM assignments a
        JOIN courses c ON c.id = a.course_id

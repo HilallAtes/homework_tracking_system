@@ -30,7 +30,8 @@ async function sendDeadlineReminders(now = new Date(), { db = pool } = {}) {
        AND a.due_at > $1
        AND a.due_at <= $1 + make_interval(hours => $2)
        AND NOT EXISTS (
-         SELECT 1 FROM submissions s WHERE s.assignment_id = a.id AND s.student_id = e.student_id)
+         SELECT 1 FROM submissions s
+          WHERE s.assignment_id = a.id AND is_submission_of(s.student_id, s.group_id, e.student_id))
        AND NOT EXISTS (
          SELECT 1 FROM notifications n
          WHERE n.kind = 'deadline_reminder' AND n.related_id = a.id AND n.user_id = e.student_id)

@@ -149,6 +149,15 @@ export const services = {
         ...(returnNow ? { returnNow: true } : {}),
       }),
     ),
+  // Grup ödevleri
+  getAssignmentGroups: (assignmentId) => data(api.get(`/assignments/${assignmentId}/groups`)),
+  createAssignmentGroup: (assignmentId, payload) => data(api.post(`/assignments/${assignmentId}/groups`, payload)),
+  updateAssignmentGroup: (assignmentId, groupId, payload) =>
+    data(api.patch(`/assignments/${assignmentId}/groups/${groupId}`, payload)),
+  deleteAssignmentGroup: (assignmentId, groupId) => api.delete(`/assignments/${assignmentId}/groups/${groupId}`),
+  createRandomGroups: (assignmentId, size, replace = false) =>
+    data(api.post(`/assignments/${assignmentId}/groups/random`, { size, replace })),
+  getMyGroup: (assignmentId) => data(api.get(`/assignments/${assignmentId}/my-group`)),
 
   // Teslimler
   submitAssignment: (id, file, { onProgress, signal } = {}) => {
@@ -206,6 +215,27 @@ export const services = {
   getAnnouncementComments: (id) => data(api.get(`/announcements/${id}/comments`)),
   addAnnouncementComment: (id, body) => data(api.post(`/announcements/${id}/comments`, { body })),
   deleteAnnouncementComment: (id, commentId) => api.delete(`/announcements/${id}/comments/${commentId}`),
+
+  // Materyaller ve konular
+  getCourseTopics: (courseId) => data(api.get(`/courses/${courseId}/topics`)),
+  createTopic: (courseId, title) => data(api.post(`/courses/${courseId}/topics`, { title })),
+  // payload: { title?, position? } — position 0'dan başlayan hedef sıra
+  updateTopic: (id, payload) => data(api.patch(`/topics/${id}`, payload)),
+  deleteTopic: (id) => api.delete(`/topics/${id}`),
+  getCourseMaterials: (courseId) => data(api.get(`/courses/${courseId}/materials`)),
+  createMaterial: (courseId, payload) => data(api.post(`/courses/${courseId}/materials`, payload)),
+  // Öğrenci için materyali "görüldü" olarak işaretler
+  getMaterial: (id) => data(api.get(`/materials/${id}`)),
+  updateMaterial: (id, payload) => data(api.patch(`/materials/${id}`, payload)),
+  deleteMaterial: (id) => api.delete(`/materials/${id}`),
+  getMaterialViews: (id) => data(api.get(`/materials/${id}/views`)),
+  uploadMaterialFile: (id, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return data(api.post(`/materials/${id}/files`, form, { timeout: 0 }));
+  },
+  deleteMaterialFile: (id, fileId) => api.delete(`/materials/${id}/files/${fileId}`),
+  downloadMaterialFile: (fileId, name) => downloadFile(`/files/materials/${fileId}`, name),
 
   // Takvim (from/to: ISO tarih)
   getCalendar: (from, to) => data(api.get('/calendar', { params: { from, to } })),

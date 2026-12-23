@@ -19,6 +19,7 @@ const fromAssignment = (a, withAssignees = false) => ({
   lateWindowHours: a?.lateWindowHours || 24,
   latePenaltyPercent: a?.latePenaltyPercent || 10,
   missingCountsAsZero: a?.missingCountsAsZero ?? true,
+  isGroup: a?.isGroup ?? false,
   // Zamanlanmış yayın yalnızca taslak ödevde ayarlanır
   isPublished: a?.isPublished ?? false,
   scheduleEnabled: Boolean(a?.scheduledPublishAt),
@@ -45,6 +46,7 @@ export function toPayload(f) {
     lateWindowHours: penalty ? Number(f.lateWindowHours) : 0,
     latePenaltyPercent: penalty ? Number(f.latePenaltyPercent) : 0,
     missingCountsAsZero: f.missingCountsAsZero,
+    isGroup: f.kind !== 'quiz' && Boolean(f.isGroup),
     // Taslakta: işaretliyse yayın zamanı, değilse null (zamanlamayı kaldırır). Yayındaki ödevde gönderilmez.
     ...(f.isPublished
       ? {}
@@ -316,6 +318,26 @@ export default function AssignmentForm({ initial, onSubmit, onCancel, submitLabe
         <input type="checkbox" checked={f.missingCountsAsZero} onChange={set('missingCountsAsZero')} />
         Teslim edilmeyen ödev ortalamada 0 sayılsın
       </label>
+      {f.kind !== 'quiz' && (
+        <div className="md:col-span-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={f.isGroup}
+              onChange={set('isGroup')}
+              data-testid="assignment-group-toggle"
+            />
+            Grup ödevi
+          </label>
+          {f.isGroup && (
+            <p className="mt-1 text-xs text-slate-500">
+              Grubun herhangi bir üyesi grup adına teslim eder; not grubun tüm üyelerine geçer. Grupları ödev
+              listesindeki &quot;Gruplar&quot; düğmesiyle oluşturun. Teslim alındıktan sonra bu ayar değiştirilemez.
+            </p>
+          )}
+          <FieldError name="isGroup" />
+        </div>
+      )}
 
       {f.assignMode && (
         <div className="space-y-2 md:col-span-2" data-testid="assignment-assignees">

@@ -199,6 +199,19 @@ describe('quiz düzenleyici ve yayın', () => {
     expect(up.body.error.code).toBe('QUIZ_ASSIGNMENT');
   });
 
+  test('quiz grup ödevi olamaz (oluşturma ve PATCH 400)', async () => {
+    const created = await request(app).post(`/api/courses/${courseId}/assignments`).set(as(hoca)).send({
+      title: 'Grup quiz', dueAt: new Date(Date.now() + 86400000).toISOString(), kind: 'quiz', isGroup: true,
+    });
+    expect(created.status).toBe(400);
+    const ok = await request(app).post(`/api/courses/${courseId}/assignments`).set(as(hoca)).send({
+      title: 'Bireysel quiz', dueAt: new Date(Date.now() + 86400000).toISOString(), kind: 'quiz',
+    });
+    expect(ok.status).toBe(201);
+    const patched = await request(app).patch(`/api/assignments/${ok.body.assignment.id}`).set(as(hoca)).send({ isGroup: true });
+    expect(patched.status).toBe(400);
+  });
+
   test('kopyalama soruları ve ayarları da kopyalar', async () => {
     const id = await publishedQuiz(OBJECTIVE, { maxAttempts: 3 });
     const dup = await request(app).post(`/api/assignments/${id}/duplicate`).set(as(hoca)).send({});

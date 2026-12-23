@@ -30,21 +30,21 @@ async function sendStoredFile(res, kind, row) {
 const filesRouter = express.Router();
 filesRouter.use(authenticate);
 
-// Teslim dosyası: yalnızca dosyanın sahibi öğrenci ve dersin eğitmeni
+// Teslim dosyası: yalnızca dosyanın sahibi öğrenci (grup tesliminde grubun üyeleri) ve dersin eğitmeni
 filesRouter.get('/submissions/:fileId', validate({ params: fileIdParams }), async (req, res) => {
   const { rows: [file] } = await pool.query(
-    `SELECT f.*, s.student_id, c.instructor_id
+    `SELECT f.*, c.instructor_id, is_submission_of(s.student_id, s.group_id, $2) AS is_owner
      FROM submission_files f
      JOIN submissions s ON s.id = f.submission_id
      JOIN assignments a ON a.id = s.assignment_id
      JOIN courses c ON c.id = a.course_id
      WHERE f.id = $1`,
-    [req.params.fileId],
+    [req.params.fileId, req.user.id],
   );
   if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
 
   const { id, role } = req.user;
-  const isOwner = role === 'student' && file.student_id === id;
+  const isOwner = role === 'student' && file.is_owner;
   const isInstructor = role === 'instructor' && file.instructor_id === id;
   if (!isOwner && !isInstructor) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
 
@@ -72,6 +72,36 @@ filesRouter.get('/assignments/:fileId', validate({ params: fileIdParams }), asyn
   if (isStudent && (!file.is_published || !file.assigned)) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
 
   await sendStoredFile(res, 'assignments', file);
+});
+
+// Materyal dosyası: dersin eğitmeni ve derse kayıtlı öğrenciler (öğrenci için materyal yayında olmalı).
+// Öğrencinin indirmesi materyali "görüldü" sayar.
+filesRouter.get('/materials/:fileId', validate({ params: fileIdParams }), async (req, res) => {
+  const { rows: [file] } = await pool.query(
+    `SELECT f.*, m.is_published, c.instructor_id,
+            EXISTS (SELECT 1 FROM enrollments e WHERE e.course_id = m.course_id AND e.student_id = $2) AS enrolled
+     FROM material_files f
+     JOIN course_materials m ON m.id = f.material_id
+     JOIN courses c ON c.id = m.course_id
+     WHERE f.id = $1`,
+    [req.params.fileId, req.user.id],
+  );
+  if (!file) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  const { id, role } = req.user;
+  const isInstructor = role === 'instructor' && file.instructor_id === id;
+  const isStudent = role === 'student' && file.enrolled;
+  if (!isInstructor && !isStudent) throw new AppError(403, 'FORBIDDEN', 'Bu dosyayı indirme yetkiniz yok');
+  if (isStudent && !file.is_published) throw new AppError(404, 'NOT_FOUND', 'Dosya bulunamadı');
+
+  if (isStudent) {
+    await pool.query(
+      `INSERT INTO material_views (material_id, student_id) VALUES ($1, $2)
+       ON CONFLICT (material_id, student_id) DO UPDATE SET last_viewed_at = now()`,
+      [file.material_id, id],
+    );
+  }
+  await sendStoredFile(res, 'materials', file);
 });
 
 // /api/assignments

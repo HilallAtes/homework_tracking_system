@@ -1,5 +1,7 @@
 // Not ve geri bildirim nesneleri (#22). NUMERIC kolonlar pg'den string gelir; JSON'da number döner.
+const { pool } = require('../db');
 const { notify } = require('../notifications/notify');
+const { sameOwner, ownerIds } = require('./submissions');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d);
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -44,9 +46,9 @@ const FEEDBACK_SELECT = `
 `;
 
 // Ödevdeki taslak notları geri verir (returned_at = now()). Yalnızca öğrencinin SON teslim
-// sürümündeki notlar geri verilir. submissionIds verilirse yalnızca onlar; verilmezse hepsi.
-// Aynı anda iki istek gelirse not bir kez geri verilir (returned_at IS NULL koşulu).
-// Döner: geri verilen notlar [{ submissionId, studentId, title }]
+// sürümündeki (grup ödevinde grubun son sürümündeki) notlar geri verilir. submissionIds verilirse
+// yalnızca onlar; verilmezse hepsi. Aynı anda iki istek gelirse not bir kez geri verilir.
+// Döner: geri verilen notlar [{ submissionId, studentId, groupId, title }] (studentId: yükleyen)
 async function returnGrades(db, { assignmentId, submissionIds = null, userId }) {
   const { rows } = await db.query(
     `UPDATE grades g SET returned_at = now(), returned_by = $2
@@ -55,20 +57,24 @@ async function returnGrades(db, { assignmentId, submissionIds = null, userId }) 
         AND s.assignment_id = $1
         AND g.returned_at IS NULL
         AND ($3::int[] IS NULL OR s.id = ANY($3::int[]))
-        AND s.version = (SELECT MAX(version) FROM submissions
-                          WHERE assignment_id = s.assignment_id AND student_id = s.student_id)
-      RETURNING s.id AS submission_id, s.student_id, a.title`,
+        AND s.version = (SELECT MAX(s2.version) FROM submissions s2
+                          WHERE s2.assignment_id = s.assignment_id AND ${sameOwner('s2', 's')})
+      RETURNING s.id AS submission_id, s.student_id, s.group_id, a.title`,
     [assignmentId, userId, submissionIds],
   );
   return rows
-    .map((r) => ({ submissionId: r.submission_id, studentId: r.student_id, title: r.title }))
+    .map((r) => ({
+      submissionId: r.submission_id, studentId: r.student_id, groupId: r.group_id, title: r.title,
+    }))
     .sort((a, b) => a.submissionId - b.submissionId);
 }
 
-// Geri verilen her not için öğrenciye grade_posted bildirimi (related_id = teslim)
+// Geri verilen her not için öğrenciye grade_posted bildirimi (related_id = teslim).
+// Grup tesliminde grubun tüm üyeleri bildirim alır.
 async function notifyGradePosted(items) {
   for (const it of items) {
-    await notify([it.studentId], 'grade_posted', `Notunuz girildi: ${it.title}`, it.submissionId);
+    const ids = await ownerIds(pool, it);
+    if (ids.length > 0) await notify(ids, 'grade_posted', `Notunuz girildi: ${it.title}`, it.submissionId);
   }
 }
 

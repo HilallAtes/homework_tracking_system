@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Download, FileText, TimerReset } from 'lucide-react';
+import { ArrowLeft, Download, FileText, TimerReset, Users } from 'lucide-react';
 import { services, getErrorMessage, toast } from '../api/client';
 import CountdownTimer from '../components/CountdownTimer';
 import FileUploadProgress from '../components/FileUploadProgress';
@@ -78,6 +78,7 @@ export default function AssignmentDetail() {
   const [assignment, setAssignment] = useState(null);
   const [history, setHistory] = useState([]);
   const [rubric, setRubric] = useState([]);
+  const [myGroup, setMyGroup] = useState(null); // grup ödevinde { group } (grupsuzsa group: null)
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -98,6 +99,8 @@ export default function AssignmentDetail() {
       // İstek süresinin yarısı kadar düzeltme yapılır.
       const receivedAt = Date.now();
       setOffset(new Date(time.now).getTime() - (sentAt + receivedAt) / 2);
+      // Grup ödevinde öğrencinin grubu; yüklenemezse sayfa yine açılır
+      setMyGroup(a.isGroup ? await services.getMyGroup(id).catch(() => null) : null);
       setAssignment(a);
       setHistory(mine.items);
       setRubric(rub.rubric.criteria);
@@ -132,6 +135,8 @@ export default function AssignmentDetail() {
   // Geç teslim penceresi açıksa yükleme, pencere bitene kadar açık kalır (son karar sunucuda)
   const lateWindowMs = a.latePolicy === 'penalty' ? a.lateWindowHours * 3600e3 : 0;
   const lateUntil = lateWindowMs ? new Date(new Date(a.effectiveDueAt).getTime() + lateWindowMs).toISOString() : null;
+  // Grup ödevinde grubu olmayan öğrenci teslim edemez (sunucu 409 NO_GROUP döner)
+  const noGroup = a.isGroup && myGroup !== null && !myGroup.group;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6" data-testid="assignment-detail">
@@ -185,6 +190,27 @@ export default function AssignmentDetail() {
         )}
       </div>
 
+      {a.isGroup && (
+        <div
+          className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
+            noGroup ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-indigo-200 bg-indigo-50 text-indigo-800'
+          }`}
+          data-testid="my-group"
+        >
+          <Users className="mt-0.5 h-4 w-4 shrink-0" />
+          {myGroup?.group ? (
+            <span>
+              Grup ödevi. Grubun: <b>{myGroup.group.name}</b> ({myGroup.group.members.map((m) => m.fullName).join(', ')}
+              ). Grubun herhangi bir üyesi grup adına teslim eder; not tüm üyelere geçer.
+            </span>
+          ) : noGroup ? (
+            <span>Bu bir grup ödevi ve henüz bir gruba eklenmediniz. Teslim için eğitmeninizle iletişime geçin.</span>
+          ) : (
+            <span>Bu bir grup ödevidir.</span>
+          )}
+        </div>
+      )}
+
       {rubric.length > 0 && <RubricView criteria={rubric} maxPoints={a.maxPoints} />}
 
       <CountdownTimer
@@ -210,14 +236,17 @@ export default function AssignmentDetail() {
           <FileUploadProgress
             allowedExtensions={a.allowedExtensions}
             maxSizeBytes={a.maxFileSizeBytes}
-            disabled={locked || serverClosed}
-            disabledMessage="Teslim Süresi Doldu — dosya yüklenemez"
+            disabled={locked || serverClosed || noGroup}
+            disabledMessage={
+              noGroup ? 'Bir gruba eklenmediğiniz için teslim yapamazsınız' : 'Teslim Süresi Doldu — dosya yüklenemez'
+            }
             onUpload={(file, opts) => services.submitAssignment(id, file, opts)}
             onSuccess={load}
             onDeadlinePassed={() => setServerClosed(true)}
           />
           <p className="mt-2 text-xs text-slate-500">
             Her yükleme yeni bir sürüm oluşturur; notlandırmaya yalnızca son sürüm girer.
+            {a.isGroup && ' Grup ödevinde sürümler grubun ortak geçmişidir.'}
           </p>
         </div>
       )}
@@ -226,7 +255,9 @@ export default function AssignmentDetail() {
         <div className="card" data-testid="submission-history">
           <h2 className="mb-4 text-lg font-semibold">Teslim Geçmişi</h2>
           {history.length === 0 ? (
-            <p className="py-4 text-center text-sm text-slate-500">Henüz teslim yapmadınız.</p>
+            <p className="py-4 text-center text-sm text-slate-500">
+              {a.isGroup ? 'Grubunuz henüz teslim yapmadı.' : 'Henüz teslim yapmadınız.'}
+            </p>
           ) : (
             <ul className="divide-y divide-slate-100">
               {history.map((s, i) => (
@@ -257,6 +288,7 @@ export default function AssignmentDetail() {
                         </p>
                         <p className="text-xs text-slate-500">
                           {fmtDate(s.submittedAt)} {s.file && `• ${fmtSize(s.file.sizeBytes)}`}
+                          {s.submittedBy && ` • Yükleyen: ${s.submittedBy.fullName}`}
                         </p>
                       </div>
                     </div>

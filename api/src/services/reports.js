@@ -1,4 +1,5 @@
 // Rapor hesapları (#28): ders istatistikleri ve not çizelgesi. Ortalamalar average.js'ten gelir.
+// Grup ödevinde grubun teslimi ve notu grubun her üyesi için sayılır (is_submission_of).
 const { getClassAverage, getCourseAverages } = require('./average');
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -37,7 +38,7 @@ async function getCourseStats(db, courseId, now = new Date()) {
            SELECT s.id, s.is_late, g.id AS grade_id, g.points, g.late_penalty_applied, g.returned_at
              FROM submissions s
              LEFT JOIN grades g ON g.submission_id = s.id
-            WHERE s.assignment_id = a.id AND s.student_id = e.student_id
+            WHERE s.assignment_id = a.id AND is_submission_of(s.student_id, s.group_id, e.student_id)
             ORDER BY s.version DESC LIMIT 1
          ) l ON TRUE
         WHERE a.course_id = $1 AND a.is_published
@@ -51,11 +52,11 @@ async function getCourseStats(db, courseId, now = new Date()) {
          FROM assignments a
          JOIN enrollments e ON e.course_id = a.course_id AND is_assigned_to(a.id, e.student_id)
          JOIN users u ON u.id = e.student_id
-         LEFT JOIN extensions x ON x.assignment_id = a.id AND x.student_id = e.student_id
         WHERE a.course_id = $1 AND a.is_published
-          AND COALESCE(x.new_due_at, a.due_at) < $2
+          AND COALESCE(extension_due_at(a.id, e.student_id), a.due_at) < $2
           AND NOT EXISTS (
-            SELECT 1 FROM submissions s WHERE s.assignment_id = a.id AND s.student_id = e.student_id
+            SELECT 1 FROM submissions s
+             WHERE s.assignment_id = a.id AND is_submission_of(s.student_id, s.group_id, e.student_id)
           )
         ORDER BY a.due_at ASC, a.id ASC, u.full_name ASC, u.id ASC`,
       [courseId, now],
@@ -122,7 +123,7 @@ async function buildGradebookCsv(db, courseId) {
            AND is_assigned_to(a.id, e.student_id)
          JOIN LATERAL (
            SELECT s.id FROM submissions s
-            WHERE s.assignment_id = a.id AND s.student_id = e.student_id
+            WHERE s.assignment_id = a.id AND is_submission_of(s.student_id, s.group_id, e.student_id)
             ORDER BY s.version DESC LIMIT 1
          ) l ON TRUE
          JOIN grades g ON g.submission_id = l.id
